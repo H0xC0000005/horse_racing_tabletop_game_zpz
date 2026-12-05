@@ -126,8 +126,8 @@ class SkillSnapshotTests(unittest.TestCase):
         return play(horses, "S2", "L1", "Y11",
                     moves=[{"uid": "play-1", "direction": 1, "steps": 1, "when": "before"}])
 
-    def test_live_resources_and_following_still_use_their_original_checks(self):
-        horses = board((24, 6))
+    def test_resources_and_root_caps_stay_live_but_saving_uses_start_positions(self):
+        horses = board((22, 6))
         plan, context = play(horses, "B07")
         horses["p0"]["stamina"] = 17
         self.assertEqual(5, preview(horses, "p0", plan, context)["effective_heal"])
@@ -141,7 +141,7 @@ class SkillSnapshotTests(unittest.TestCase):
         self.assertEqual((1, 3), (result["save_dice"], result["root_options"][0]["max_root"]))
         horses["p1"].update(x=35, q=1)
         result = preview(horses, "p0", plan, context)
-        self.assertFalse(result["can_save"])
+        self.assertTrue(result["can_save"])
         self.assertEqual(1, result["root_options"][0]["max_root"])
 
 

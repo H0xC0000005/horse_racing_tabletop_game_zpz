@@ -162,17 +162,15 @@ def _walk(route, x, lane, cells):
 
 
 def _draft_source(horses, horse, snapshot):
+    """Drafting eligibility is fixed by a close same-lane horse at round start."""
     origin = snapshot[horse["id"]]
     for pid in source_candidates(horses, horse["id"], snapshot):
-        other = horses[pid]
         initial = snapshot[pid]
         if initial["lane"] != origin["lane"]:
             continue
-        if initial["x"] - origin["x"] > 4:
+        if initial["x"] - origin["x"] > 2:
             return None
-        if not other["acted"]:
-            return None
-        return other
+        return horses.get(pid)
     return None
 
 
@@ -655,20 +653,16 @@ def preview(horses, pid, plan, context):
     draft = _draft_source(horses, horse, snapshot)
     can_save = bool(
         draft and speed_cards and not actions["before"] and not actions["after"] and not opening_spent
-        and end["lane"] == draft["lane"]
-        and 0 < draft["x"] - end["x"] <= 4
+        and not root
     )
     if save and not can_save:
-        errors.append("省耐须执行速度牌，全程留在同道并能落在合格前马后方近距。")
+        errors.append("省耐须轮初同道前方 2 格内有马，执行普通速度牌，全程不换道且不使用根性。")
     exempt_dice = set(skill["exempt_dice"])
     forward_discount = skill["forward_discount"] if forward > 0 else {}
     card_dice_by_uid = {
         uid: max(0, card["dice"] - skill["card_discount"].get(uid, 0) - forward_discount.get(uid, 0))
         for instance, card in rows if (uid := instance["uid"]) not in exempt_dice
     }
-    save_dice = int(bool(
-        save and can_save and any(card_dice_by_uid.get(instance["uid"], 0) for instance, _ in speed_cards)
-    ))
     advance_lane = lane + sum(action["direction"] * action["steps"] for action in actions["before"])
     red_dice = 0
     if forward > 0:
@@ -682,8 +676,18 @@ def preview(horses, pid, plan, context):
         if horse["mud"] and not skill["clear_mud"] else 0
     )
     free_count = len(skill["exempt_base"])
-    base = base_dice(len(covered) - free_count, len(rows) - free_count)
+    charged_n, charged_k = len(covered) - free_count, len(rows) - free_count
+    base = base_dice(charged_n, charged_k)
     card_dice = sum(card_dice_by_uid.values())
+    save_base_dice = 0
+    save_card_dice = 0
+    if save and can_save:
+        if charged_k:
+            # Exempt one more executed card after skill exemptions. Unexecuted
+            # covered cards remain charged and cannot supply a second exemption.
+            save_base_dice = base - base_dice(charged_n - 1, charged_k - 1)
+        save_card_dice = min(1, card_dice)
+    save_dice = save_base_dice + save_card_dice
     bonus_heal = plan.get("bonus_heal", 0)
     if not isinstance(bonus_heal, int) or bonus_heal < 0:
         errors.append("凭证回复量须为非负整数。")
@@ -702,7 +706,9 @@ def preview(horses, pid, plan, context):
         "valid": not errors, "errors": errors, "warnings": warnings,
         "dice": base + card_dice + mud_dice + red_dice - save_dice,
         "base_dice": base, "card_dice": card_dice, "mud_dice": mud_dice,
-        "red_dice": red_dice, "save_dice": save_dice, "ordinary_speed": ordinary,
+        "red_dice": red_dice, "save_dice": save_dice,
+        "save_base_dice": save_base_dice, "save_card_dice": save_card_dice,
+        "ordinary_speed": ordinary,
         "skill_speed": skill["speed"], "forward": forward, "max_forward": maximum,
         "retreat": retreat, "heal": heal, "effective_heal": effective_heal, "recover_heals": recover_heals,
         "stamina_cost": skill["stamina_cost"], "stamina_after_preparation": prepared_stamina,
@@ -857,6 +863,10 @@ def resolve(horses, pid, plan, context, rng):
         log.append(f"公开弃置 {'、'.join(dropped_names)}。")
     if rolls:
         log.append(f"行动骰掷出 {'、'.join(map(str, rolls))}。")
+    if plan.get("save"):
+        log.append(
+            f"省耐跟跑减去 {result['save_base_dice']} 颗基础骰和 {result['save_card_dice']} 颗牌面额外骰。"
+        )
     if result["root_spend"]:
         root_label = "独立冲刺" if result["root_mode"] == "independent" else "借势"
         log.append(f"消耗 {result['root_spend']} 点根性{root_label}，追加 {result['root_bonus']} 格前进。")

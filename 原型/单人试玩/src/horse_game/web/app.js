@@ -1324,7 +1324,10 @@ function drawRootFields() {
   });
   const saveLabel = make("label", undefined, "check-label");
   saveLabel.append(save, make("span", "选择省耐跟跑"));
-  elem.replaceChildren(head, fields, saveLabel);
+  const saveGuide = make("p", "轮初同道最近前马的马鼻领先 1–2 格时，执行普通速度牌、全轮留在本道且不使用根性，即可省耐。少计一张牌的边际基础骰，再减至多 1 颗牌面额外骰。", "muted");
+  saveGuide.id = "save-guide";
+  save.setAttribute("aria-describedby", saveGuide.id);
+  elem.replaceChildren(head, fields, saveLabel, saveGuide);
 }
 
 function drawOpeningShiftFields() {
@@ -1508,7 +1511,10 @@ function drawPreview() {
   const fields = make("dl");
   const openingCost = number(preview.opening_shift_cost);
   for (const [label, value] of [
-    ["基础骰", preview.base_dice], ["总行动骰", preview.dice],
+    [draft.save ? "基础骰（减免前）" : "基础骰", preview.base_dice],
+    ["省耐减基础骰", draft.save ? preview.save_base_dice : null],
+    ["省耐减牌面额外骰", draft.save ? preview.save_card_dice : null],
+    ["总行动骰", preview.dice],
     ["普通速度", preview.ordinary_speed],
     ["并道扣费前的前进上限", openingCost ? preview.forward_before_opening_cost : null],
     ["并道扣除前进", openingCost || null],

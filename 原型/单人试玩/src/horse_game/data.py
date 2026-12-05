@@ -1,7 +1,7 @@
 """助手整理的首版卡牌、角色、养成与示范赛道数据。"""
 
 # Prototype balance values live here; the original paper design stays separate.
-BALANCE_VERSION = "0.7.3-轮初位置虚标"
+BALANCE_VERSION = "0.7.4-省耐跟跑增强"
 CURVE_HIT_LOSS = 1
 OVERFLOW_DAMAGE = 3
 LANE_DAMAGE_COST = 2

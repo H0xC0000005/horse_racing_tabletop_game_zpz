@@ -164,7 +164,7 @@ class BalanceRulesTests(unittest.TestCase):
     def test_opening_excludes_save_and_no_lane_skills(self):
         horse = runner()
         setup_opening_shift(horse)
-        horses = {"p0": horse, "p1": runner("p1", x=24, acted=True, q=4)}
+        horses = {"p0": horse, "p1": runner("p1", x=22, acted=True, q=4)}
         save, context = play(horses, "S1", save=True)
         self.assertTrue(preview(horses, "p0", save, context)["can_save"])
         self.assertFalse(preview(horses, "p0", {**save, "opening_shift": 1}, context)["valid"])

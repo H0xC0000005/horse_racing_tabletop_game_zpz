@@ -11,7 +11,7 @@ from .data import (CARDS, CURVE_HIT_LOSS, EVENTS, INDEPENDENT_ROOT_MAX_BONUS,
                    OPENING_SHIFT_PER_ROUND, OPENING_SHIFT_LANES_PER_GRID, OVERFLOW_DAMAGE, PACER_FINAL_BONUS, PACER_MAX_SPEED,
                    PACER_SPEED_RANGE, RACE_MEETING, ROLES, SKILL_DRAFT_POOL,
                    SKILL_DRAFT_ROUNDS, TRACK)
-from .pacer import PACER_STAGE_STARTS, PACER_TACTICS, SPRINT_PREPARATION_RULE
+from .pacer import MID_PACE_RULE, PACER_STAGE_STARTS, PACER_TACTICS, SPRINT_PREPARATION_RULE
 from .labels import horse_label, horse_number
 
 
@@ -213,6 +213,12 @@ class Recorder:
                       "skill_position_checks": "round_start_snapshot",
                       "movement_collision_checks": "current_positions",
                       "root_target_checks": "round_start_geometry_with_live_acted_reference_and_guts",
+                      "draft_saving": {"target": "closest_same_lane_at_round_start", "max_gap": 2,
+                                       "requires_source_acted": False, "requires_matching_end": False,
+                                       "requires_ordinary_speed": True, "requires_no_lane_change": True,
+                                       "exclusive_with_roots": True,
+                                       "base_discount": "B(n-f,k-f)-B(n-f-1,k-f-1)_when_k>f",
+                                       "card_dice_discount": 1, "discounts_environment_dice": False},
                       "log_horse_identity": "stable_p_number_matches_board_human_label_you",
                       "opening_shift": {"last_round": OPENING_SHIFT_LAST_ROUND,
                                         "max_per_round": OPENING_SHIFT_PER_ROUND,
@@ -230,6 +236,7 @@ class Recorder:
                                       "supply": "one_copy_per_skill_separate_from_event_stock",
                                       "pacers_participate": False},
                       "pacer_tactics": PACER_TACTICS, "pacer_stage_starts": PACER_STAGE_STARTS,
+                      "pacer_mid_pace": MID_PACE_RULE,
                       "pacer_sprint_preparation": SPRINT_PREPARATION_RULE,
                       "pacer_tactic_variation": [-1, 0, 1],
                       "pacer_tactic_normal_cap": "round_base + 1",

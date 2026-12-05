@@ -1,14 +1,15 @@
 """Lightweight race moves for the horses that form the pack.
 
 Each tactic has its own pace and builds speed along the final straight, with
-one square of variation either way each round. Mud costs one square. Practice modes can
-nudge the pace by one using the player's public position and recent advance.
-When blocked or on a bend, the pacer tries one neighboring lane change
-before or after its advance. It prefers more actual advance. On ties it
-favors the inside of a bend, or the side preferred by its tactic when
-blocked on a straight. Late runners can also make an end-of-move lane
-change to prepare for the next round near the exit of the final bend or on the
-final straight.
+one square of variation either way each round. Rounds 7–14 may cost an
+additional square. Mud costs one square. Practice modes can nudge the pace
+by one using the player's public position and recent advance.
+When blocked or on a bend, a pacer looks for a lane change before or after
+its advance. On the final straight, the search may include a second lane.
+It prefers more actual advance, then the inside on a bend or the side
+preferred by its tactic on a straight. Late runners can also change lanes
+after advancing to prepare for the next round near the exit of the final
+bend or on the final straight.
 In the opening rounds, a pacer can spend its gate allowance to move inward
 after finishing its regular route.
 """
@@ -48,12 +49,23 @@ PACER_TACTICS = {
         "description": "前半段留力，最终弯道择机展线，终点直道逐轮加速。受阻时倾向外侧邻道。",
     },
 }
+MID_PACE_RULE = {
+    "rounds": tuple(range(7, 15)),
+    "die_sides": 8,
+    "slow_through": 3,
+    "speed_loss": 1,
+    "description": "第7至14轮每轮另掷八面骰，掷出1至3时计划速度减一格。",
+}
 SPRINT_PREPARATION_RULE = {
     "styles": ("stalk", "close"),
     "rounds": (15, 16, 17),
     "bend_rounds": (13, 14),
+    "straight_search_rounds": (15, 16, 17, 18),
+    "straight_search_range": (1, 2),
+    "bend_max_distance": 1,
     "description": "差、追可在第13至14轮最后弯道向外展线，在第15至17轮直道避开前方较窄的跑线。"
-                   "仍只在前进后换一道，保留本轮原可走的格数。",
+                   "提前展线排在前进后，保留本轮原可走的格数。末弯最多一道；"
+                   "第15至18轮直道需要选线时，各跑法随机考察两侧最多一道或两道。",
 }
 RED_PACER_EFFECTS = {
     "R01": "近线施压",
@@ -98,8 +110,8 @@ def _practice_adjustment(mode, horse, human, speed, average):
     return 0
 
 
-def _candidate(x, lane, speed, marks, cells, direction=0, when="before"):
-    advance_lane = lane + direction if when == "before" else lane
+def _candidate(x, lane, speed, marks, cells, direction=0, when="before", steps=1):
+    advance_lane = lane + direction * steps if when == "before" else lane
     red = {
         kind: mark.get("amount", 2)
         for kind, mark in marks.items()
@@ -108,7 +120,7 @@ def _candidate(x, lane, speed, marks, cells, direction=0, when="before"):
     allowance = max(0, speed - sum(red.values()))
     forward = {"kind": "forward", "amount": allowance}
     if direction:
-        shift = {"kind": "lane", "direction": direction, "steps": 1, "uid": "pacer"}
+        shift = {"kind": "lane", "direction": direction, "steps": steps, "uid": "pacer"}
         route = [shift, forward] if when == "before" else [forward, shift]
     else:
         route = [forward]
@@ -116,7 +128,7 @@ def _candidate(x, lane, speed, marks, cells, direction=0, when="before"):
     if any(event["kind"] == "lane" for event in end["blocked"]):
         return None
     return {
-        **end, "direction": direction, "when": when, "allowance": allowance,
+        **end, "direction": direction, "steps": steps if direction else 0, "when": when, "allowance": allowance,
         "advance_lane": advance_lane, "red": red,
     }
 
@@ -124,7 +136,7 @@ def _candidate(x, lane, speed, marks, cells, direction=0, when="before"):
 def _preference(candidate, lane_bias, cells, lookahead):
     lane, x = candidate["lane"], candidate["x"]
     clear = _walk([{"kind": "forward", "amount": lookahead}], x, lane, cells)["forward"]
-    return candidate["forward"], lane * lane_bias, clear
+    return candidate["forward"], candidate["direction"] * lane_bias, clear, -candidate["steps"]
 
 
 def _forward_clearance(candidate, cells):
@@ -154,7 +166,8 @@ def _choose_sprint_line(stay, choice, options, cells, next_baseline, track):
     return max(
         [choice, *viable],
         key=lambda option: (
-            option["lane"] not in muddy, _forward_clearance(option, cells), outside * option["lane"],
+            option["lane"] not in muddy, _forward_clearance(option, cells),
+            outside * option["direction"], -option["steps"],
         ),
     )
 
@@ -189,7 +202,7 @@ def _merge_inward(horse, round_number, speed, marks, cells, choice):
         if cost > choice["allowance"]:
             continue
         paid = _candidate(horse["x"], horse["lane"], speed - cost, marks, cells,
-                          choice["direction"], choice["when"])
+                          choice["direction"], choice["when"], steps=choice["steps"])
         if paid is None:
             continue
         route = [{"kind": "lane", "uid": "opening-shift", "direction": direction, "steps": steps}]
@@ -213,9 +226,14 @@ def resolve_pacer(horses, pid, context, rng, mode="normal", human_id="p0", human
     mud = horse["mud"]
     style = horse.get("style")
     tactic = PACER_TACTICS.get(style)
+    mid_pace_drop = 0
     if tactic:
         baseline = _baseline(tactic, round_number)
         base = baseline + rng.randint(-1, 1)
+        if round_number in MID_PACE_RULE["rounds"]:
+            mid_roll = rng.randint(1, MID_PACE_RULE["die_sides"])
+            if mid_roll <= MID_PACE_RULE["slow_through"]:
+                mid_pace_drop = MID_PACE_RULE["speed_loss"]
         speed_cap = baseline + (1 if mode == "normal" else 2)
     else:
         base = rng.randint(*PACER_SPEED_RANGE) + PACER_FINAL_BONUS * int(round_number >= 15)
@@ -223,7 +241,7 @@ def resolve_pacer(horses, pid, context, rng, mode="normal", human_id="p0", human
     adjustment = 0
     if mode != "normal":
         adjustment = _practice_adjustment(mode, horse, horses.get(human_id), base, human_average)
-    speed = max(0, min(speed_cap, base + adjustment) - int(mud))
+    speed = max(0, min(speed_cap, base + adjustment) - int(mud) - mid_pace_drop)
     marks = {
         kind: active[0]
         for kind in RED_PACER_EFFECTS
@@ -232,16 +250,23 @@ def resolve_pacer(horses, pid, context, rng, mode="normal", human_id="p0", human
     cells = _occupied(horses, pid)
     stay = _candidate(x, lane, speed, marks, cells)
     choice = stay
-    reactive = stay["forward"] < stay["allowance"] or track.get("curve") or "R01" in stay["red"]
+    on_bend = bool(track.get("curve"))
+    reactive = stay["forward"] < stay["allowance"] or on_bend or "R01" in stay["red"]
     may_prepare = (
         style in SPRINT_PREPARATION_RULE["styles"]
-        and (round_number in SPRINT_PREPARATION_RULE["bend_rounds"] if track.get("curve")
+        and (round_number in SPRINT_PREPARATION_RULE["bend_rounds"] if on_bend
              else round_number in SPRINT_PREPARATION_RULE["rounds"])
     )
+    next_baseline = _baseline(tactic, round_number + 1) if may_prepare else 0
+    final_straight = (
+        tactic is not None and not on_bend and round_number in SPRINT_PREPARATION_RULE["straight_search_rounds"]
+    )
+    lane_search_range = 0
     sprint_preparation = False
-    if reactive or may_prepare:
+    if reactive or (may_prepare and _forward_clearance(stay, cells) < next_baseline):
+        lane_search_range = rng.randint(*SPRINT_PREPARATION_RULE["straight_search_range"]) if final_straight else 1
         lane_bias = 0
-        if track.get("curve"):
+        if on_bend:
             lane_bias = -1 if track.get("direction") == "left" else 1
         elif style in ("escape", "front"):
             lane_bias = -1
@@ -250,14 +275,14 @@ def resolve_pacer(horses, pid, context, rng, mode="normal", human_id="p0", human
         options = []
         timings = ("before", "after") if reactive else ("after",)
         for direction in (-1, 1):
-            for when in timings:
-                candidate = _candidate(x, lane, speed, marks, cells, direction, when)
-                if candidate is not None:
-                    options.append(candidate)
+            for steps in range(1, lane_search_range + 1):
+                for when in timings:
+                    candidate = _candidate(x, lane, speed, marks, cells, direction, when, steps=steps)
+                    if candidate is not None:
+                        options.append(candidate)
         if reactive:
             choice = max([stay, *options], key=lambda option: _preference(option, lane_bias, cells, speed_cap))
         if may_prepare:
-            next_baseline = _baseline(tactic, round_number + 1)
             prepared = _choose_sprint_line(stay, choice, options, cells, next_baseline, track)
             sprint_preparation = prepared is not choice
             choice = prepared
@@ -275,10 +300,13 @@ def resolve_pacer(horses, pid, context, rng, mode="normal", human_id="p0", human
 
     action = "留在本道"
     if choice["direction"]:
-        action = "先换邻道" if choice["when"] == "before" else "前进后换邻道"
+        when_text = "先换" if choice["when"] == "before" else "前进后换"
+        action = when_text + ("邻道" if choice["steps"] == 1 else f" {choice['steps']} 道")
     reasons = []
     red_losses = _red_losses(choice, x, speed - opening_cost, cells)
     red_forward_loss = sum(loss["forward_loss"] for loss in red_losses.values())
+    if mid_pace_drop:
+        reasons.append(f"中盘降速 {mid_pace_drop} 格")
     if mud:
         reasons.append("带泥少走一格")
     if "R01" in stay["red"] and "R01" not in choice["red"]:
@@ -293,6 +321,8 @@ def resolve_pacer(horses, pid, context, rng, mode="normal", human_id="p0", human
         reasons.append("遇前马截停")
     if sprint_preparation:
         reasons.append("提前准备冲刺线")
+    if final_straight and lane_search_range:
+        reasons.append(f"末段选线考察最多 {lane_search_range} 道")
     if opening_spent:
         reasons.append(f"开局并道向内 {opening_spent} 道，花费 {opening_cost} 格前进额度，剩余 {opening_remaining} 道")
     reason_text = "，" + "、".join(reasons) if reasons else ""
@@ -304,6 +334,8 @@ def resolve_pacer(horses, pid, context, rng, mode="normal", human_id="p0", human
             "x": end_x, "lane": end_lane, "forward": choice["forward"], "retreat": 0,
             "net": net, "q": reference, "overflow": 0, "penalties": [],
             "declared_speed": speed, "style": style, "sprint_preparation": sprint_preparation,
+            "mid_pace_drop": mid_pace_drop, "lane_search_range": lane_search_range,
+            "lane_change_steps": choice["steps"],
             "advance_lane": choice["advance_lane"], "red_effects": red_losses,
             "red_forward_loss": red_forward_loss,
             "opening_shift_spent": opening_spent, "opening_shift_cost": opening_cost,

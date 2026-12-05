@@ -1,20 +1,21 @@
-"""Round-by-round sprint pace and the pacer's paid opening merge."""
+"""Round pace, sprint line choices, and the pacer's paid opening merge."""
 
 from random import Random
 import unittest
 
 from horse_game.engine import make_horse, round_snapshot
 from horse_game.opening import setup_opening_shift
-from horse_game.pacer import PACER_STAGE_STARTS, resolve_pacer
+from horse_game.pacer import MID_PACE_RULE, PACER_STAGE_STARTS, resolve_pacer
 
 
 class FixedPace:
-    def __init__(self):
+    def __init__(self, *, variation=0, mid_roll=8, search_range=1):
         self.calls = []
+        self.rolls = {(-1, 1): variation, (1, 8): mid_roll, (1, 2): search_range, (5, 7): 6}
 
     def randint(self, low, high):
         self.calls.append((low, high))
-        return 0
+        return self.rolls[low, high]
 
 
 def runner(pid, x, lane, **fields):
@@ -24,14 +25,16 @@ def runner(pid, x, lane, **fields):
 
 
 class PacerFinishTests(unittest.TestCase):
-    def move(self, horse, number, *neighbors, track=None):
+    def race(self, horse, number, *neighbors, track=None, rng=None, mode="normal"):
         horses = {entry["id"]: entry for entry in (horse, *neighbors)}
         context = {"round": number, "snapshot": round_snapshot(horses), "track": track or {"curve": 0}}
-        rng = FixedPace()
-        actual = resolve_pacer(horses, horse["id"], context, rng, human_average=999)["actual"]
-        self.assertEqual([(-1, 1)], rng.calls)
+        result = resolve_pacer(horses, horse["id"], context, rng or FixedPace(), mode=mode, human_average=999)
+        actual = result["actual"]
         self.assertEqual(actual["forward"], actual["q"])
-        return actual
+        return result
+
+    def move(self, *args, **kwargs):
+        return self.race(*args, **kwargs)["actual"]
 
     def test_all_styles_gain_one_grid_per_round_from_round_seven(self):
         previous = {
@@ -50,11 +53,85 @@ class PacerFinishTests(unittest.TestCase):
                     baseline = old_baseline + int(number >= 7)
                     horse = runner("p1", 20, 5, pacer=True, style=style)
                     human = runner("p0", 200, 12, human=True)
-                    result = self.move(horse, number, human)
+                    rng = FixedPace()
+                    result = self.move(horse, number, human, rng=rng)
+                    expected_calls = [(-1, 1)] + ([(1, 8)] if 7 <= number <= 14 else [])
+                    self.assertEqual(expected_calls, rng.calls)
                     self.assertEqual(baseline, result["declared_speed"])
                     self.assertEqual(baseline, result["forward"])
                     total += result["declared_speed"]
             self.assertEqual(sum(old_paces) + 12, total, style)
+
+    def test_middle_eight_rounds_average_three_grids_less_in_both_modes(self):
+        self.assertEqual(tuple(range(7, 15)), MID_PACE_RULE["rounds"])
+        for mode, adjustment in (("normal", 0), ("pack", 1)):
+            total_decline = 0
+            for number in range(7, 15):
+                for roll in range(1, 9):
+                    with self.subTest(mode=mode, round=number, roll=roll):
+                        rng = FixedPace(variation=1, mid_roll=roll)
+                        horse = runner("p1", 20, 5, pacer=True, style="escape")
+                        human = runner("p0", 200, 12, human=True)
+                        result = self.race(horse, number, human, rng=rng, mode=mode)
+                        actual = result["actual"]
+                        loss = int(roll <= 3)
+                        baseline = 9 if number <= 11 else 7
+                        self.assertEqual([(-1, 1), (1, 8)], rng.calls)
+                        self.assertEqual(loss, actual["mid_pace_drop"])
+                        self.assertEqual(baseline + 1 + adjustment - loss, actual["declared_speed"])
+                        self.assertEqual(bool(loss), "中盘降速 1 格" in result["log"][0])
+                        total_decline += actual["mid_pace_drop"]
+            self.assertEqual(3, total_decline / 8, mode)
+
+    def test_legacy_horses_keep_the_old_pace_and_adjacent_lane_search(self):
+        for number in (7, 18):
+            with self.subTest(round=number):
+                rng = FixedPace(search_range=2, mid_roll=1)
+                horse = runner("p1", 20, 5, pacer=True)
+                ahead = runner("p2", 23, 5)
+                actual = self.move(horse, number, ahead, rng=rng)
+                self.assertEqual([(5, 7)], rng.calls)
+                self.assertEqual((0, 1, 1), (actual["mid_pace_drop"], actual["lane_search_range"], actual["lane_change_steps"]))
+                self.assertEqual(6 + int(number >= 15), actual["declared_speed"])
+
+    def test_final_round_all_styles_can_search_two_lanes_on_either_side(self):
+        for style, expected_lane in (("escape", 1), ("front", 1), ("stalk", 5), ("close", 5)):
+            for distance in (1, 2):
+                with self.subTest(style=style, distance=distance):
+                    rng = FixedPace(search_range=distance)
+                    horse = runner("p1", 20, 3, pacer=True, style=style)
+                    blockers = [runner(f"p{lane + 1}", 24 + lane, lane) for lane in (2, 3, 4)]
+                    result = self.race(horse, 18, *blockers, rng=rng)
+                    actual = result["actual"]
+                    self.assertEqual([(-1, 1), (1, 2)], rng.calls)
+                    self.assertEqual(distance, actual["lane_search_range"])
+                    self.assertIn(f"末段选线考察最多 {distance} 道", result["log"][0])
+                    self.assertFalse(actual["sprint_preparation"])
+                    if distance == 2:
+                        self.assertEqual((expected_lane, 2), (actual["lane"], actual["lane_change_steps"]))
+                        self.assertEqual(actual["declared_speed"], actual["forward"])
+                        self.assertIn("先换 2 道", result["log"][0])
+                    else:
+                        self.assertEqual((4, 1, 6), (actual["lane"], actual["lane_change_steps"], actual["forward"]))
+
+    def test_searching_two_lanes_keeps_a_good_adjacent_option(self):
+        for lane in (2, 3):
+            with self.subTest(lane=lane):
+                horse = runner("p1", 20, lane, pacer=True, style="escape")
+                ahead = runner("p2", 23, lane)
+                actual = self.move(horse, 18, ahead, rng=FixedPace(search_range=2))
+                self.assertEqual((2, lane - 1, 1), (
+                    actual["lane_search_range"], actual["lane"], actual["lane_change_steps"],
+                ))
+
+    def test_two_lane_search_cannot_jump_an_occupied_intermediate_lane(self):
+        horse = runner("p1", 20, 3, pacer=True, style="escape")
+        ahead = runner("p2", 22, 3)
+        sides = runner("p3", 20, 2), runner("p4", 20, 4)
+        actual = self.move(horse, 18, ahead, *sides, rng=FixedPace(search_range=2))
+        self.assertEqual((2, 3, 0, 0), (
+            actual["lane_search_range"], actual["lane"], actual["lane_change_steps"], actual["forward"],
+        ))
 
     def test_late_styles_can_find_an_outer_line_before_exiting_a_bend(self):
         for direction, lane, end_lane, muddy in (("left", 2, 3, [1, 2]), ("right", 11, 10, [11, 12])):
@@ -65,6 +142,7 @@ class PacerFinishTests(unittest.TestCase):
                 actual = self.move(horse, 14, lead, track=track)
                 self.assertEqual((8, lane, end_lane), (actual["forward"], actual["advance_lane"], actual["lane"]))
                 self.assertTrue(actual["sprint_preparation"])
+                self.assertEqual((1, 1), (actual["lane_search_range"], actual["lane_change_steps"]))
 
                 horse = runner("p1", 20, lane, pacer=True, style="stalk")
                 occupied = runner("p3", 28, end_lane)
@@ -81,6 +159,20 @@ class PacerFinishTests(unittest.TestCase):
                 result = self.move(horse, 16, lead)
                 self.assertEqual(prepared, result["sprint_preparation"])
                 self.assertEqual((13, 2, landing_lane), (result["forward"], result["advance_lane"], result["lane"]))
+
+    def test_late_styles_prepare_two_lanes_across_a_clear_intermediate_lane(self):
+        for style, speed, ahead in (("stalk", 13, 48), ("close", 14, 50)):
+            for distance in (1, 2):
+                with self.subTest(style=style, search_range=distance):
+                    horse = runner("p1", 20, 6, pacer=True, style=style)
+                    blockers = (runner("p2", ahead, 6), runner("p3", 20 + speed, 5), runner("p4", 25 + speed, 7))
+                    result = self.race(horse, 16, *blockers, rng=FixedPace(search_range=distance))
+                    actual = result["actual"]
+                    self.assertEqual((speed, 6), (actual["forward"], actual["advance_lane"]))
+                    self.assertEqual((distance, distance == 2), (actual["lane_search_range"], actual["sprint_preparation"]))
+                    self.assertEqual((8, 2) if distance == 2 else (6, 0), (actual["lane"], actual["lane_change_steps"]))
+                    if distance == 2:
+                        self.assertIn("前进后换 2 道", result["log"][0])
 
     def test_merge_requires_clearance_at_the_paid_landing_point(self):
         horse = runner("p1", 20, 12, pacer=True, style="escape")

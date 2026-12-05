@@ -240,7 +240,7 @@ class SkillBalanceTests(unittest.TestCase):
         horses = {
             "p0": runner(),
             "p1": runner("p1", x=18, lane=7),
-            "p2": runner("p2", x=21, lane=7, acted=True, q=4),
+            "p2": runner("p2", x=20, lane=7, acted=True, q=4),
         }
         plan, context = play(horses, "R03", targets={"play-0": {"horse": "p1"}})
         resolve_result = resolve(horses, "p0", plan, context, ScriptedDice())

@@ -50,8 +50,8 @@ class RootSnapshotTests(unittest.TestCase):
         self.assertFalse(result["valid"])
         self.assertEqual(1, result["root_options"][0]["max_root"])
 
-    def test_saving_stamina_keeps_the_start_target_but_checks_the_live_end(self):
-        horses = {"p0": runner(), "p1": runner("p1", x=23), "p2": runner("p2", x=22, lane=7)}
+    def test_saving_stamina_keeps_start_eligibility_after_target_runs_away(self):
+        horses = {"p0": runner(), "p1": runner("p1", x=22), "p2": runner("p2", x=22, lane=7)}
         plan, context = play(horses, "S3", save=True)
         horses["p1"].update(x=26, acted=True)
         horses["p2"].update(x=24, lane=6, acted=True)
@@ -66,8 +66,8 @@ class RootSnapshotTests(unittest.TestCase):
                 horses["p1"].update(x=x, lane=lane)
                 result = preview(horses, "p0", plan, context)
                 self.assertEqual("p1", result["draft_source"])
-                self.assertFalse(result["can_save"])
-                self.assertFalse(result["valid"])
+                self.assertTrue(result["can_save"])
+                self.assertTrue(result["valid"], result["errors"])
 
 
 if __name__ == "__main__":

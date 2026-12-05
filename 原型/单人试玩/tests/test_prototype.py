@@ -133,7 +133,7 @@ class PrototypeTests(unittest.TestCase):
     def test_late_runners_prepare_a_clear_lane_without_losing_distance(self):
         class Middle:
             def randint(self, low, high):
-                return 0
+                return {(-1, 1): 0, (1, 2): 1}[low, high]
         for style, r, expected, advance in (("close", 16, True, 14), ("stalk", 16, True, 13),
                                            ("close", 18, False, 18), ("front", 16, False, 12)):
             with self.subTest(style=style, round=r):
