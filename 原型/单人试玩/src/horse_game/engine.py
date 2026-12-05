@@ -162,13 +162,14 @@ def _walk(route, x, lane, cells):
 
 
 def _draft_source(horses, horse, snapshot):
-    """Drafting eligibility is fixed by a close same-lane horse at round start."""
+    """At round start, at most two empty cells separate the two horse bodies."""
     origin = snapshot[horse["id"]]
     for pid in source_candidates(horses, horse["id"], snapshot):
         initial = snapshot[pid]
         if initial["lane"] != origin["lane"]:
             continue
-        if initial["x"] - origin["x"] > 2:
+        empty_cells = initial["x"] - origin["x"] - 2
+        if not 0 <= empty_cells <= 2:
             return None
         return horses.get(pid)
     return None
@@ -653,7 +654,7 @@ def preview(horses, pid, plan, context):
     draft = _draft_source(horses, horse, snapshot)
     save_unavailable_reasons = []
     if not draft:
-        save_unavailable_reasons.append("轮初同道前方 2 格内没有前马。")
+        save_unavailable_reasons.append("轮初同道前马与自己马身之间须至多空 2 格（1 马身）。")
     if not speed_cards:
         save_unavailable_reasons.append("需要先选择至少一张普通速度牌。")
     if actions["before"] or actions["after"] or opening_spent:
@@ -662,7 +663,7 @@ def preview(horses, pid, plan, context):
         save_unavailable_reasons.append("本轮使用了根性，不能同时省耐跟跑。")
     can_save = not save_unavailable_reasons
     if save and not can_save:
-        errors.append("省耐须轮初同道前方 2 格内有马，执行普通速度牌，全程不换道且不使用根性。")
+        errors.append("省耐须轮初同道前马与自己马身之间至多空 2 格，执行普通速度牌，全程不换道且不使用根性。")
     exempt_dice = set(skill["exempt_dice"])
     forward_discount = skill["forward_discount"] if forward > 0 else {}
     card_dice_by_uid = {

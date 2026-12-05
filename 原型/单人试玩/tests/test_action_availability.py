@@ -11,7 +11,7 @@ from test_skill_balance import play, runner
 class SaveAvailabilityTests(unittest.TestCase):
     def setUp(self):
         self.horse = runner()
-        self.front = runner("p1", x=22, acted=True, q=3)
+        self.front = runner("p1", x=24, acted=True, q=3)
         self.horses = {horse["id"]: horse for horse in (self.horse, self.front)}
         self.snapshot = round_snapshot(self.horses)
         self.front.update(x=30, lane=7)
@@ -31,7 +31,7 @@ class SaveAvailabilityTests(unittest.TestCase):
         self.assertFalse(missing_speed["can_save"])
         self.assertTrue(any("普通速度牌" in reason for reason in missing_speed["save_unavailable_reasons"]))
 
-        self.snapshot["p1"]["x"] = 23
+        self.snapshot["p1"]["x"] = 25
         out_of_range = self.preview("S2")
         self.assertFalse(out_of_range["can_save"])
         self.assertTrue(any("轮初" in reason for reason in out_of_range["save_unavailable_reasons"]))

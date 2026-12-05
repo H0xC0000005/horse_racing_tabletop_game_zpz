@@ -1218,7 +1218,7 @@ function prepareLaneMoves(selected, cards) {
   let lane = number(myHorse()?.lane, 1);
   const starts = new Map();
   for (const uid of cards.keys()) {
-    if (!draft.moves.has(uid)) draft.moves.set(uid, { direction: inwardDirection(), steps: 1, when: "before" });
+    if (!draft.moves.has(uid)) draft.moves.set(uid, { direction: inwardDirection(), steps: null, when: "before" });
     if (!draft.moveOrder.includes(uid)) draft.moveOrder.push(uid);
   }
   for (const when of ["before", "after"]) {
@@ -1227,7 +1227,8 @@ function prepareLaneMoves(selected, cards) {
       if (move.when !== when) continue;
       starts.set(uid, lane);
       if (!laneSpace(lane, move.direction)) move.direction = defaultLaneDirection(lane);
-      move.steps = Math.min(move.steps, laneSpace(lane, move.direction), laneLimitFor(cards.get(uid), selected));
+      const maximum = Math.min(laneSpace(lane, move.direction), laneLimitFor(cards.get(uid), selected));
+      move.steps = move.steps === null ? maximum : Math.min(move.steps, maximum);
       lane += move.direction * move.steps;
     }
   }

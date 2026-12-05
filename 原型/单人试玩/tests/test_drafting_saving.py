@@ -13,14 +13,22 @@ class DraftSavingTests(unittest.TestCase):
         horses["p1"].update(x=40, lane=8, acted=True, q=6)
         return horses, snapshot
 
-    def test_start_gap_boundary_and_same_lane_requirement(self):
-        for x, lane, expected in ((22, 6, True), (23, 6, False), (20, 7, False), (22, 7, False), (18, 6, False)):
-            with self.subTest(x=x, lane=lane):
-                horses = {"p0": runner(), "p1": runner("p1", x=x, lane=lane)}
+    def test_start_gap_is_at_most_two_empty_cells_between_same_lane_horses(self):
+        cases = (
+            (1, 6, None), (2, 6, 0), (3, 6, 1), (4, 6, 2), (5, 6, None),
+            (0, 7, None), (2, 7, None), (-2, 6, None),
+        )
+        for nose_gap, lane, empty_cells in cases:
+            with self.subTest(nose_gap=nose_gap, lane=lane, empty_cells=empty_cells):
+                horses = {"p0": runner(), "p1": runner("p1", x=20 + nose_gap, lane=lane)}
                 plan, context = play(horses, "S3", save=True)
                 result = preview(horses, "p0", plan, context)
-                self.assertEqual(expected, result["can_save"])
-                self.assertEqual(expected, result["valid"])
+                eligible = empty_cells is not None
+                self.assertEqual(eligible, result["can_save"])
+                self.assertEqual(eligible, result["valid"])
+                self.assertEqual("p1" if eligible else None, result["draft_source"])
+                if eligible:
+                    self.assertEqual(empty_cells, result["predicted_forward"])
 
     def test_unacted_front_is_eligible_but_still_blocks_actual_movement(self):
         horses = {"p0": runner(), "p1": runner("p1", x=22)}
@@ -32,11 +40,13 @@ class DraftSavingTests(unittest.TestCase):
         self.assertEqual((20, 0), (actual["x"], actual["forward"]))
 
     def test_front_moving_closer_midround_cannot_create_eligibility(self):
-        horses = {"p0": runner(), "p1": runner("p1", x=23)}
+        horses = {"p0": runner(), "p1": runner("p1", x=25)}
         plan, context = play(horses, "S3", save=True)
-        horses["p1"].update(x=22, acted=True)
+        horses["p1"].update(x=24, acted=True)
         result = preview(horses, "p0", plan, context)
+        self.assertFalse(result["can_save"])
         self.assertFalse(result["valid"])
+        self.assertEqual(2, result["predicted_forward"])
         self.assertEqual(0, result["save_dice"])
 
     def test_marginal_basic_discount_grows_with_executed_count(self):
