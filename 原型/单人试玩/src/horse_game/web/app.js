@@ -435,15 +435,36 @@ function drawTacticLegend() {
   byId("tactic-legend-list").replaceChildren(...items);
 }
 
+function horseOutline(nose, lane, stride, halfHeight) {
+  const start = nose - stride * 1.43;
+  const right = nose + stride * .44;
+  const bodyEnd = right - Math.min(9, stride * .58);
+  const points = [
+    [start, lane - halfHeight], [bodyEnd, lane - halfHeight], [right, lane],
+    [bodyEnd, lane + halfHeight], [start, lane + halfHeight],
+  ].map((pair) => pair.join(",")).join(" ");
+  return { start, bodyEnd, points };
+}
+
 function drawBoard() {
   const horses = list(state?.horses).filter((horse) => Number.isFinite(number(horse.x, NaN)));
+  const snapshot = state?.round > 0 ? state.round_snapshot : null;
+  const ghosts = horses.flatMap((horse, index) => {
+    if (horseId(horse) === humanId()) return [];
+    const start = snapshot?.[horseId(horse)];
+    if (!Number.isFinite(start?.x) || !Number.isFinite(start.lane)) return [];
+    if (start.x === horse.x && start.lane === horse.lane) return [];
+    const overlapsCurrent = horses.some((current) => current.lane === start.lane && Math.abs(current.x - start.x) <= 1);
+    return [{ horse, index, start, overlapsCurrent }];
+  });
+  byId("board-position-legend").hidden = !ghosts.length;
   if (!horses.length) {
     byId("board").replaceChildren();
     return;
   }
   const predicted = state.phase === "plan" && previewIsCurrent && preview?.valid;
   const route = predicted ? previewPoints(preview, myHorse()) : [];
-  const xs = horses.map((horse) => number(horse.x)).concat(route.map((point) => point.x));
+  const xs = horses.map((horse) => number(horse.x)).concat(route.map((point) => point.x), ghosts.map(({ start }) => start.x));
   let from = Math.floor(Math.min(...xs)) - 4;
   let to = Math.ceil(Math.max(...xs)) + 5;
   const missing = Math.max(0, 28 - (to - from + 1));
@@ -482,6 +503,36 @@ function drawBoard() {
     if (marked) board.append(svg("text", { x: xAt(position), y: 29, "text-anchor": "middle", "font-size": 11, fill: "#4b625c" }, position));
   }
   board.append(svg("text", { x: width - 14, y: 13, "text-anchor": "end", "font-size": 13, fill: "#254941" }, "前进方向 →"));
+  const ghostBadges = [];
+  for (const { horse, index, start, overlapsCurrent } of ghosts) {
+    const nose = xAt(start.x);
+    const lane = yAt(start.lane);
+    const outline = horseOutline(nose, lane + 3, stride, 7.5);
+    const badge = horseBadge(horse, index);
+    const colour = colourFor(horse, index);
+    const id = horseId(horse);
+    const title = badge + "号 · " + horseName(horse) + " · 轮初 · 第 " + start.lane + " 道，马鼻第 " + start.x + " 格";
+    const token = svg("g", { class: "board-horse-ghost", "data-ghost-horse-id": id });
+    token.append(svg("title", {}, title));
+    token.append(svg("polygon", { points: outline.points, stroke: colour }));
+    if (overlapsCurrent) {
+      const tagWidth = badge.length > 1 ? 15 : 10;
+      const tagX = nose + 3;
+      const tagTop = lane + 10.7;
+      const tag = svg("g", { class: "board-ghost-badge", "data-ghost-badge-id": id });
+      tag.append(svg("title", {}, title));
+      tag.append(svg("line", { x1: nose, y1: lane + 8.9, x2: tagX, y2: tagTop, stroke: colour }));
+      tag.append(svg("rect", { x: tagX - tagWidth / 2, y: tagTop, width: tagWidth, height: 8.2, rx: 2, stroke: colour }));
+      tag.append(svg("text", { x: tagX, y: tagTop + 6.8, "text-anchor": "middle", fill: colour }, badge));
+      ghostBadges.push(tag);
+    } else {
+      token.append(svg("text", {
+        x: (outline.start + outline.bodyEnd) / 2, y: lane + 7,
+        "font-size": 12, "font-weight": 700, "text-anchor": "middle", fill: colour,
+      }, badge));
+    }
+    board.append(token);
+  }
   if (route.length > 1) {
     board.append(svg("polyline", {
       points: route.map((step) => xAt(step.x) + "," + yAt(step.lane)).join(" "),
@@ -493,9 +544,7 @@ function drawBoard() {
   for (const [index, horse] of horses.entries()) {
     const nose = xAt(horse.x);
     const lane = yAt(horse.lane);
-    const start = nose - stride * 1.43;
-    const right = nose + stride * .44;
-    const point = Math.min(9, stride * .58);
+    const { start, bodyEnd, points } = horseOutline(nose, lane, stride, 9);
     const colour = colourFor(horse, index);
     const badge = horseBadge(horse, index);
     const token = svg("g", { "data-horse-id": horseId(horse) });
@@ -504,14 +553,12 @@ function drawBoard() {
     const location = "第 " + horse.lane + " 道，马鼻第 " + horse.x + " 格";
     token.append(svg("title", {}, [horseName(horse), style, location, tactic?.description].filter(Boolean).join(" · ")));
     token.append(svg("polygon", {
-      points: [start + "," + (lane - 9), (right - point) + "," + (lane - 9), right + "," + lane,
-        (right - point) + "," + (lane + 9), start + "," + (lane + 9)].join(" "),
+      points,
       fill: colour,
       stroke: horseId(horse) === activeHorseId() ? "#182528" : "#fff",
       "stroke-width": horseId(horse) === activeHorseId() ? 2 : 1,
     }));
     const glyph = tactic ? tacticSymbol(horse.style) : null;
-    const bodyEnd = right - point;
     const bodyCenter = (start + bodyEnd) / 2;
     const bodyWidth = bodyEnd - start;
     const labelWidth = badge.length > 1 ? 16 : 12;
@@ -531,6 +578,7 @@ function drawBoard() {
     }, badge));
     board.append(token);
   }
+  board.append(...ghostBadges);
   byId("board").replaceChildren(board);
 }
 
