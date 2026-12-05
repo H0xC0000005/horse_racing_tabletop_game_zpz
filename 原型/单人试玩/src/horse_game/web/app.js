@@ -198,6 +198,7 @@ async function dispatch(action, fields = {}) {
   notice();
   try {
     const response = await api({ action, ...fields });
+    if (!response.error && action === "new_game") byId("show-pile-details").checked = false;
     if (response.state) adopt(response.state, ["new_game", "load", "undo"].includes(action) && !response.error);
     if (response.error) notice(asText(response.error));
     if (!response.error && action === "save" && response.snapshot !== undefined) {
@@ -243,6 +244,7 @@ function draw() {
     drawRace(meeting);
     drawLog();
   }
+  drawPiles();
   drawDecision();
   drawVouchers();
   drawDraftedSkills();
@@ -938,6 +940,43 @@ function describeCard(card) {
   return cardKind(card) === "skill" ? skillLabel(cardId(card)) : "";
 }
 
+const pileCodes = {
+  speed: { prefix: "速", value: "speed", publicId: /^S\d+$/ },
+  lane: { prefix: "换", value: "lane", publicId: /^L\d+$/ },
+  recover: { prefix: "存耐", value: "heal", publicId: /^R\d+$/ },
+  tolerance: { prefix: "耐受", value: "capacity", publicId: /^T\d+$/ },
+};
+
+function pileCardLabel(card) {
+  const code = pileCodes[cardKind(card)];
+  if (!code) return card.name || "卡牌";
+  const shortCode = code.prefix + String(card[code.value]).padStart(2, "0");
+  return code.publicId.test(cardId(card)) ? shortCode : shortCode + " · " + card.name;
+}
+
+function drawPileCards(out, pile) {
+  const entries = list(pile.cards).map((card) => {
+    const item = make("li", pileCardLabel(card) + "×" + card.count);
+    item.title = describeCard(card);
+    return item;
+  });
+  out.replaceChildren(...(entries.length ? entries : [make("li", "空", "muted")]));
+}
+
+function drawPiles() {
+  const piles = state?.player?.piles;
+  const panel = byId("pile-panel");
+  panel.hidden = state?.phase === "setup" || !piles;
+  if (panel.hidden) return;
+
+  byId("pile-counts").textContent = "抽牌堆 " + piles.draw.count + " 张 · 弃牌堆 " + piles.discard.count + " 张";
+  const details = byId("pile-details");
+  details.hidden = !byId("show-pile-details").checked;
+  if (details.hidden) return;
+  drawPileCards(byId("draw-pile-cards"), piles.draw);
+  drawPileCards(byId("discard-pile-cards"), piles.discard);
+}
+
 function appendCardFace(elem, card) {
   const colourLabel = { yellow: "黄技", blue: "蓝技", red: "红技" }[card.color];
   const kindLabel = colourLabel || kindNames[cardKind(card)] || cardKind(card) || "卡牌";
@@ -1592,6 +1631,7 @@ byId("save-file").addEventListener("change", async (event) => {
   }
 });
 byId("show-rules").addEventListener("click", () => byId("rules").showModal());
+byId("show-pile-details").addEventListener("change", drawPiles);
 
 api().then((response) => {
   if (response.state) adopt(response.state);

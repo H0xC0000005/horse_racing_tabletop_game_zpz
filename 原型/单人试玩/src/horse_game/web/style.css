@@ -145,6 +145,15 @@ main { display: grid; gap: 12px; }
 .track-table thead, .track-table tr[aria-current="step"] { background: var(--soft); }
 
 .section-heading { margin-bottom: .52rem; }
+.pile-overview { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem .8rem; }
+.pile-overview h2 { font-size: 1rem; }
+.pile-overview p { font-size: .88rem; font-variant-numeric: tabular-nums; }
+.pile-detail-toggle { display: inline-flex; align-items: center; gap: .3rem; min-height: 32px; margin-inline-start: auto; cursor: pointer; }
+.pile-detail-toggle input { margin: 0; flex: 0 0 auto; }
+.pile-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem 1rem; margin-top: .45rem; padding-top: .55rem; border-top: 1px solid var(--edge); }
+.pile-card-list { display: flex; flex-wrap: wrap; gap: .28rem; margin: .3rem 0 0; padding: 0; list-style: none; font-size: .85rem; }
+.pile-card-list li { padding: .14rem .42rem; border-radius: 4px; background: #f0f3f2; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .pile-details { grid-template-columns: minmax(0, 1fr); } }
 .card-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));

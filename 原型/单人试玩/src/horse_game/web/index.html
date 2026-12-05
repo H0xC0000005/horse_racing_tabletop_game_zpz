@@ -89,6 +89,26 @@
       </details>
     </section>
 
+    <section id="pile-panel" class="panel" aria-labelledby="pile-heading" hidden>
+      <div class="pile-overview">
+        <h2 id="pile-heading">我的牌库</h2>
+        <p id="pile-counts" class="muted"></p>
+        <label class="pile-detail-toggle">
+          <input id="show-pile-details" type="checkbox" aria-controls="pile-details"> 详细
+        </label>
+      </div>
+      <div id="pile-details" class="pile-details" hidden>
+        <div>
+          <h3 id="draw-pile-heading">抽牌堆</h3>
+          <ul id="draw-pile-cards" class="pile-card-list" aria-labelledby="draw-pile-heading"></ul>
+        </div>
+        <div>
+          <h3 id="discard-pile-heading">弃牌堆</h3>
+          <ul id="discard-pile-cards" class="pile-card-list" aria-labelledby="discard-pile-heading"></ul>
+        </div>
+      </div>
+    </section>
+
     <section id="decision-panel" class="panel" aria-labelledby="decision-heading" hidden>
       <div class="section-heading">
         <h2 id="decision-heading">轮到你</h2>

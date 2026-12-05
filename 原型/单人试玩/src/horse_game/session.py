@@ -1,5 +1,6 @@
 """Game flow, human decision windows, persistence, and practice controls."""
 
+from collections import Counter
 from copy import deepcopy
 import random
 
@@ -14,6 +15,13 @@ from .pacer import PACER_TACTICS
 MODES = {"normal": "自主跑法", "follow": "跟住你", "lead": "争取领跑", "pack": "保持马群"}
 DEFAULT_NPC_COUNT = 11
 MAX_NPC_COUNT = 12
+_PILE_CARD_SORT = {
+    "speed": (0, "speed"),
+    "lane": (1, "lane"),
+    "recover": (2, "heal"),
+    "tolerance": (3, "capacity"),
+    "skill": (4, None),
+}
 PACER_NAMES = (
     ("乘风破浪", "Ride the Wind"), ("锦绣前程", "Bright Prospect"),
     ("飞越彩虹", "Rainbow Flyer"), ("追风逐电", "Chasing Lightning"),
@@ -22,6 +30,24 @@ PACER_NAMES = (
     ("喜跃龙腾", "Joyful Bound"), ("驰骋四海", "Far and Wide"),
     ("天马行空", "Free Spirit"), ("勇往直前", "Full Charge"),
 )
+
+
+def _pile_summary(instances):
+    """Count card types without exposing the order or identity of any instance."""
+    counts = Counter(card["card_id"] for card in instances)
+
+    def sort_key(card_id):
+        card = CARDS[card_id]
+        kind_order, value_field = _PILE_CARD_SORT[card["kind"]]
+        return kind_order, card.get(value_field, 0), card_id
+
+    return {
+        "count": len(instances),
+        "cards": [
+            {**deepcopy(CARDS[card_id]), "count": counts[card_id]}
+            for card_id in sorted(counts, key=sort_key)
+        ],
+    }
 
 
 def _tuples(value):
@@ -725,6 +751,10 @@ class GameSession:
                 }
         else:
             state.update(hand=[], covered=[], player={"vouchers": [], "discard": [], "cleanup_cards": [], "pending_heal": 0})
+        state["player"]["piles"] = {
+            "draw": _pile_summary(horse["deck"] if horse else ()),
+            "discard": _pile_summary(horse["discard"] if horse else ()),
+        }
         if self.s["phase"] == "training":
             state["training"] = {"step": self.s["training_step"], "total": 4,
                                  "event": deepcopy(self.s["training_events"]["p0"])}
