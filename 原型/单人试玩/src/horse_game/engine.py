@@ -651,10 +651,16 @@ def preview(horses, pid, plan, context):
         end["lane"] = opening_end["lane"]
 
     draft = _draft_source(horses, horse, snapshot)
-    can_save = bool(
-        draft and speed_cards and not actions["before"] and not actions["after"] and not opening_spent
-        and not root
-    )
+    save_unavailable_reasons = []
+    if not draft:
+        save_unavailable_reasons.append("轮初同道前方 2 格内没有前马。")
+    if not speed_cards:
+        save_unavailable_reasons.append("需要先选择至少一张普通速度牌。")
+    if actions["before"] or actions["after"] or opening_spent:
+        save_unavailable_reasons.append("本轮安排了换道，不能省耐跟跑。")
+    if root:
+        save_unavailable_reasons.append("本轮使用了根性，不能同时省耐跟跑。")
+    can_save = not save_unavailable_reasons
     if save and not can_save:
         errors.append("省耐须轮初同道前方 2 格内有马，执行普通速度牌，全程不换道且不使用根性。")
     exempt_dice = set(skill["exempt_dice"])
@@ -715,6 +721,7 @@ def preview(horses, pid, plan, context):
         "cleared_tolerance_hits": cleared_tolerance_hits,
         "root": root, "root_spend": root, "root_bonus": root_bonus, "root_mode": mode,
         "root_options": roots, "can_save": can_save,
+        "save_unavailable_reasons": save_unavailable_reasons,
         "independent_root_max": independent_max, "independent_root_available": independent_max > 0,
         "draft_source": draft["id"] if draft else None,
         "opening_shift_max": opening_limit, "opening_shift_available": opening_limit > 0,

@@ -78,6 +78,7 @@ let inFlight = false;
 let downloadingLog = false;
 let setupVisible = false;
 let preview = null;
+let previewPlan = null;
 let previewTimer = null;
 let previewController = null;
 let previewIsCurrent = false;
@@ -98,15 +99,27 @@ function notice(message = "", ok = false) {
   out.classList.toggle("ok", ok);
 }
 
-function button(label, handler, className, disabled = false) {
+function gameControl(elem, disabled = false) {
+  elem.dataset.gameControl = disabled ? "blocked" : "ready";
+  elem.disabled = inFlight || disabled;
+  return elem;
+}
+
+function updateGameControls() {
+  for (const control of document.querySelectorAll("[data-game-control]")) {
+    control.disabled = inFlight || control.dataset.gameControl === "blocked";
+  }
+}
+
+function button(label, handler, className, disabled = false, readOnly = false) {
   const elem = make("button", label, className);
   elem.type = "button";
   elem.disabled = disabled;
   elem.addEventListener("click", handler);
-  return elem;
+  return readOnly ? elem : gameControl(elem, disabled);
 }
 
-function selector(options, selected, label, onChange) {
+function selector(options, selected, label, onChange, disabled = false) {
   const elem = make("select");
   elem.setAttribute("aria-label", label);
   for (const option of options) {
@@ -117,7 +130,8 @@ function selector(options, selected, label, onChange) {
   }
   elem.value = String(selected ?? "");
   elem.addEventListener("change", () => onChange(elem.value));
-  return elem;
+  const hasAlternative = options.some((option) => !option.disabled && String(option.value) !== elem.value);
+  return gameControl(elem, disabled || !hasAlternative);
 }
 
 function field(label, child) {
@@ -174,9 +188,11 @@ function haltPreview() {
   clearTimeout(previewTimer);
   previewController?.abort();
   previewEpoch += 1;
+  previewPlan = null;
 }
 
 function adopt(next, reset = false) {
+  previewIsCurrent = false;
   const nextKey = [next.phase, next.round, next.current_actor, next.training?.event?.id, next.training?.step, next.skill_draft?.step].join("|");
   if (reset || nextKey !== decisionKey) {
     draft = newDraft();
@@ -193,13 +209,16 @@ function adopt(next, reset = false) {
 async function dispatch(action, fields = {}) {
   if (inFlight) return;
   inFlight = true;
-  updateSkillDraftControls();
+  previewIsCurrent = false;
+  if (byId("commit-plan")) gameControl(byId("commit-plan"), true);
+  updateGameControls();
   haltPreview();
+  drawPreview();
   notice();
   try {
     const response = await api({ action, ...fields });
     if (!response.error && action === "new_game") byId("show-pile-details").checked = false;
-    if (response.state) adopt(response.state, ["new_game", "load", "undo"].includes(action) && !response.error);
+    if (response.state) adopt(response.state, ["new_game", "load", "undo", "director"].includes(action) && !response.error);
     if (response.error) notice(asText(response.error));
     if (!response.error && action === "save" && response.snapshot !== undefined) {
       const blob = new Blob([JSON.stringify(response.snapshot, null, 2)], { type: "application/json" });
@@ -216,7 +235,8 @@ async function dispatch(action, fields = {}) {
     notice("未能完成操作：" + asText(error));
   } finally {
     inFlight = false;
-    updateSkillDraftControls();
+    updateGameControls();
+    updateSetupAvailability();
     if (state?.phase === "plan") schedulePreview();
   }
 }
@@ -237,8 +257,12 @@ function draw() {
   const active = Boolean(state && !["setup", "skill_draft"].includes(state.phase) && list(state.horses).length);
   byId("race-panel").hidden = !active;
   byId("race-details").hidden = !active;
-  byId("undo").disabled = !state?.history_available;
-  byId("export-save").disabled = !state?.can_save;
+  gameControl(byId("undo"), !state?.history_available);
+  gameControl(byId("export-save"), !state?.can_save);
+  for (const control of byId("director-buttons").querySelectorAll("button")) {
+    gameControl(control, state?.can_director !== true);
+  }
+  byId("director-status").textContent = state?.director_unavailable_reason || "";
   byId("export-log").disabled = !state?.recording?.available || downloadingLog;
   if (active) {
     drawRace(meeting);
@@ -248,6 +272,7 @@ function draw() {
   drawDecision();
   drawVouchers();
   drawDraftedSkills();
+  updateGameControls();
 }
 
 function drawStage() {
@@ -295,6 +320,11 @@ function updateFieldCount() {
   const racing = list(state?.horses);
   const npcCount = racing.length ? racing.filter((horse) => horseId(horse) !== humanId()).length : valid ? requested : state?.default_npc_count ?? 11;
   byId("race-subheading").textContent = "单人试玩 · 你指挥 1 匹，电脑指挥 " + npcCount + " 匹";
+  updateSetupAvailability();
+}
+
+function updateSetupAvailability() {
+  if (!inFlight) gameControl(byId("start-race"), !state || !byId("setup-form").checkValidity());
 }
 
 function drawRoleDescription() {
@@ -829,7 +859,7 @@ function drawTraining(out) {
     row.append(item);
     const skills = list(option.skills);
     if (skills.length) {
-      const help = button("技能效果", () => showTrainingSkills(skills, index), "skill-help");
+      const help = button("技能效果", () => showTrainingSkills(skills, index), "skill-help", false, true);
       help.setAttribute("aria-haspopup", "dialog");
       help.setAttribute("aria-controls", "training-skill-preview");
       help.setAttribute("aria-label", "查看选项 " + (index + 1) + " 的技能效果");
@@ -861,7 +891,7 @@ function drawTraining(out) {
     };
     actions.append(field("要学习的技能", selector(presets, choice, "要学习的技能", (value) => {
       draft.trainingSkill = value;
-      confirm.disabled = !value;
+      gameControl(confirm, !value);
       updateDescription(value);
     })));
     updateDescription(choice);
@@ -883,11 +913,8 @@ function draftedSkillList(cards) {
 
 function updateSkillDraftControls() {
   if (state?.phase !== "skill_draft") return;
-  for (const card of byId("skill-draft-choices")?.querySelectorAll("button") || []) {
-    card.disabled = inFlight;
-  }
   const confirm = byId("draft-skill-confirm");
-  if (confirm) confirm.disabled = inFlight || !draft.skillDraftChoice;
+  if (confirm) gameControl(confirm, !draft.skillDraftChoice);
 }
 
 function drawSkillDraft(out) {
@@ -1099,19 +1126,20 @@ function drawCardPhase(out) {
     panels.append(planFields, previewBox);
     out.append(panels);
     const commit = button("承诺并结算", () => {
-      if (previewIsCurrent && preview?.valid) dispatch("commit", { plan: makePlan() });
+      if (previewIsCurrent && preview?.valid && previewPlan) dispatch("commit", { plan: previewPlan });
     }, "primary", !(previewIsCurrent && preview?.valid));
     commit.id = "commit-plan";
     actions.append(commit);
-    drawPlanFields();
-    drawPreview();
-    schedulePreview();
   } else if (phase === "cover") {
     actions.append(button("盖好这些牌", () => dispatch("cover", { cards: [...draft.picks] }), "primary"));
   } else {
     actions.append(button("弃掉选中牌并补牌", () => dispatch("discard", { cards: [...draft.picks] }), "primary"));
   }
   out.append(actions);
+  if (isPlan) {
+    drawPlanFields();
+    schedulePreview();
+  }
 }
 
 function selectedCards() {
@@ -1161,6 +1189,58 @@ function laneLimitFor(card, selected) {
   return number(card.lane, 1) * (doubled ? 2 : 1) + bonus;
 }
 
+function inwardDirection() {
+  const direction = list(state?.track_all).find((segment) => segment.direction === "left" || segment.direction === "right")?.direction;
+  return (direction || state?.track?.direction) === "right" ? 1 : -1;
+}
+
+function laneSpace(lane, direction) {
+  return direction < 0 ? lane - 1 : 12 - lane;
+}
+
+function laneDirectionLabel(direction) {
+  return (direction === inwardDirection() ? "向内环" : "向外环") + (direction < 0 ? "（左）" : "（右）");
+}
+
+function laneDirectionOptions(lane) {
+  const inward = inwardDirection();
+  return [inward, -inward].map((direction) => ({
+    value: direction, label: laneDirectionLabel(direction), disabled: laneSpace(lane, direction) < 1,
+  }));
+}
+
+function defaultLaneDirection(lane) {
+  const inward = inwardDirection();
+  return laneSpace(lane, inward) > 0 ? inward : -inward;
+}
+
+function prepareLaneMoves(selected, cards) {
+  let lane = number(myHorse()?.lane, 1);
+  const starts = new Map();
+  for (const uid of cards.keys()) {
+    if (!draft.moves.has(uid)) draft.moves.set(uid, { direction: inwardDirection(), steps: 1, when: "before" });
+    if (!draft.moveOrder.includes(uid)) draft.moveOrder.push(uid);
+  }
+  for (const when of ["before", "after"]) {
+    for (const uid of draft.moveOrder) {
+      const move = draft.moves.get(uid);
+      if (move.when !== when) continue;
+      starts.set(uid, lane);
+      if (!laneSpace(lane, move.direction)) move.direction = defaultLaneDirection(lane);
+      move.steps = Math.min(move.steps, laneSpace(lane, move.direction), laneLimitFor(cards.get(uid), selected));
+      lane += move.direction * move.steps;
+    }
+  }
+  for (const card of selected.filter((entry) => cardId(entry) === "Y16")) {
+    const uid = cardUid(card);
+    const target = draft.targets[uid] ||= {};
+    starts.set(uid, lane);
+    if (!target.direction || !laneSpace(lane, target.direction)) target.direction = defaultLaneDirection(lane);
+    lane += target.direction;
+  }
+  return starts;
+}
+
 function drawPlanFields() {
   const out = byId("plan-fields");
   if (!out) return;
@@ -1168,10 +1248,7 @@ function drawPlanFields() {
   const laneCards = selected.filter((card) => cardKind(card) === "lane");
   const current = new Map(laneCards.map((card) => [cardUid(card), card]));
   draft.moveOrder = draft.moveOrder.filter((uid) => current.has(uid));
-  for (const [uid] of current) {
-    if (!draft.moves.has(uid)) draft.moves.set(uid, { direction: myHorse()?.lane === 12 ? -1 : 1, steps: 1, when: "before" });
-    if (!draft.moveOrder.includes(uid)) draft.moveOrder.push(uid);
-  }
+  const starts = prepareLaneMoves(selected, current);
   out.replaceChildren();
   if (laneCards.length) {
     const lanes = make("div");
@@ -1179,21 +1256,20 @@ function drawPlanFields() {
     for (const [index, uid] of draft.moveOrder.entries()) {
       const card = current.get(uid);
       const move = draft.moves.get(uid);
-      const laneLimit = laneLimitFor(card, selected);
+      const lane = starts.get(uid);
+      const laneLimit = Math.min(laneLimitFor(card, selected), laneSpace(lane, move.direction));
       const saveMove = (property, value) => {
         move[property] = value;
-        if (property !== "steps" && selected.some((item) => ["Y20", "B09"].includes(cardId(item)))) {
-          drawPlanFields();
-        }
+        drawPlanFields();
         schedulePreview();
       };
       const row = make("div", undefined, "move-row");
       row.append(
         make("strong", cardName(card)),
         field("发生时点", selector([{ value: "before", label: "前进之前" }, { value: "after", label: "前进之后" }], move.when, cardName(card) + "时点", (value) => saveMove("when", value))),
-        field("方向", selector([{ value: -1, label: "向左" }, { value: 1, label: "向右" }], move.direction, cardName(card) + "方向", (value) => saveMove("direction", Number(value)))),
-        field("道数", selector(Array.from({ length: Math.max(laneLimit, move.steps) }, (_, i) => ({
-          value: i + 1, label: i + 1 > laneLimit ? i + 1 + "（超当前上限）" : i + 1,
+        field("方向", selector(laneDirectionOptions(lane), move.direction, cardName(card) + "方向", (value) => saveMove("direction", Number(value)))),
+        field("道数", selector(Array.from({ length: Math.max(number(card.lane, 1), laneLimit) }, (_, i) => ({
+          value: i + 1, label: i + 1, disabled: i + 1 > laneLimit,
         })), move.steps, cardName(card) + "道数", (value) => saveMove("steps", Number(value)))),
       );
       const orderButtons = make("div", undefined, "toolbar");
@@ -1221,7 +1297,7 @@ function drawPlanFields() {
   drawOpeningShiftFields();
   drawRecoveryValues();
   for (const card of selected) {
-    const target = drawSkillTarget(card, selected);
+    const target = drawSkillTarget(card, selected, starts.get(cardUid(card)));
     if (target) out.append(target);
   }
   if (selected.some((card) => cardId(card) === "Y13")) {
@@ -1238,27 +1314,22 @@ function drawPlanFields() {
       draft.distance = distance.value;
       schedulePreview();
     });
-    out.append(field("自由步幅 · 计划前进（并道扣费后）", distance));
+    out.append(field("自由步幅 · 计划前进（并道扣费后）", gameControl(distance)));
   }
 }
 
 function drawRootFields() {
   const elem = byId("root-fields");
   if (!elem) return;
+  const current = previewIsCurrent ? preview : null;
   const hasSpeed = selectedCards().some((card) => cardKind(card) === "speed");
-  const independentWindow = state.round >= 15 && state.round <= 18;
-  const remaining = remainingResources(myHorse() || {}).guts;
-  const estimated = independentWindow && hasSpeed ? Math.min(4, 2 * Math.floor(remaining / 2)) : 0;
-  const independentMax = previewIsCurrent ? number(preview?.independent_root_max, estimated) : estimated;
-  if (draft.rootMode === "independent" && (!independentWindow || !hasSpeed)) {
-    draft.rootMode = "follow";
-    draft.root = 0;
-  }
+  const independent = draft.rootMode === "independent";
+  const independentMax = hasSpeed ? number(current?.independent_root_max) : 0;
   const head = make("h3", "根性与省耐");
   const fields = make("div", undefined, "choice-row");
-  if (independentWindow) {
+  if (state.round >= 15 && state.round <= 18) {
     const modes = [
-      { value: "follow", label: "借前马发力" },
+      { value: "follow", label: "借势或省耐" },
       { value: "independent", label: "独立冲刺", disabled: independentMax < 2 },
     ];
     fields.append(field("根性方式", selector(modes, draft.rootMode, "根性方式", (value) => {
@@ -1266,68 +1337,72 @@ function drawRootFields() {
       draft.rootSource = "";
       draft.root = 0;
       if (value === "independent") draft.save = false;
-      drawRootFields();
       schedulePreview();
     })));
-  }
-
-  if (draft.rootMode === "independent") {
-    const amounts = [0, 2, 4].filter((amount) => amount <= Math.max(independentMax, draft.root));
-    fields.append(field("投入根性", selector(amounts.map((amount) => ({
-      value: amount, label: amount === 0 ? "不投入" : amount + " 点 · 前进加 " + amount / 2 + " 格",
-    })), draft.root, "投入根性", (value) => {
-      draft.root = Number(value);
-      drawRootFields();
-      schedulePreview();
-    })));
-    elem.replaceChildren(head, fields, make("p", "末四轮可独立冲刺。需要执行普通速度牌，本轮也不能同时选择省耐或借势。", "muted"));
-    return;
   }
 
   const available = list(preview?.root_options);
   const chosen = available.find((entry) => String(entry.id) === draft.rootSource);
-  const options = available.map((entry) => {
-    const badge = horseNumber(entry);
-    const prefix = badge === undefined ? "" : badge + "号 · ";
-    const name = horseId(entry) === humanId() ? "你" : prefix + (entry.name || entry.id);
-    const afterAction = entry.q ? "参照 " + entry.q + " 格" : "本轮无可借参照";
-    const reference = entry.acted === false ? "尚未行动" : afterAction;
-    return { value: entry.id, label: name + " · 轮初目标 · " + reference, disabled: !entry.max_root };
-  });
-  if (draft.rootSource && !chosen) options.push({ value: draft.rootSource, label: "原前马需要重新确认" });
-  fields.append(field("根性参照", selector([{ value: "", label: "不借势" }, ...options], draft.rootSource, "根性参照", (value) => {
-    draft.rootSource = value;
-    const source = available.find((entry) => String(entry.id) === value);
-    draft.root = value ? Math.min(number(source?.max_root, 4), draft.root || 1) : 0;
-    if (value) draft.save = false;
-    drawRootFields();
-    schedulePreview();
-  })));
-  const maxRoot = Math.max(draft.root, Math.min(4, number(chosen?.max_root, draft.rootSource ? 4 : 0)));
-  fields.append(field("投入根性", selector(Array.from({ length: maxRoot + 1 }, (_, value) => ({ value, label: value + " 点" })), draft.root, "投入根性", (value) => {
+  if (!independent) {
+    const options = available.map((entry) => {
+      const badge = horseNumber(entry);
+      const prefix = badge === undefined ? "" : badge + "号 · ";
+      const name = horseId(entry) === humanId() ? "你" : prefix + (entry.name || entry.id);
+      const afterAction = entry.q ? "参照 " + entry.q + " 格" : "本轮无可借参照";
+      const reference = entry.acted === false ? "尚未行动" : afterAction;
+      return { value: entry.id, label: name + " · 轮初目标 · " + reference, disabled: !current || !hasSpeed || !entry.max_root };
+    });
+    if (draft.rootSource && !chosen) options.push({ value: draft.rootSource, label: "原前马需要重新确认", disabled: true });
+    fields.append(field("根性参照", selector([{ value: "", label: "不借势" }, ...options], draft.rootSource, "根性参照", (value) => {
+      draft.rootSource = value;
+      const source = available.find((entry) => String(entry.id) === value);
+      draft.root = value ? Math.min(number(source?.max_root), draft.root || 1) : 0;
+      if (value) draft.save = false;
+      schedulePreview();
+    })));
+  }
+  const maxRoot = independent ? independentMax : current && hasSpeed ? number(chosen?.max_root) : 0;
+  const amounts = independent ? [0, 2, 4] : [0, 1, 2, 3, 4];
+  const rootOptions = amounts.map((value) => ({
+    value, label: independent && value ? value + " 点 · 前进加 " + value / 2 + " 格" : value + " 点",
+    disabled: value > maxRoot,
+  }));
+  fields.append(field("投入根性", selector(rootOptions, draft.root, "投入根性", (value) => {
     draft.root = Number(value);
     if (draft.root) draft.save = false;
-    drawRootFields();
+    else draft.rootSource = "";
     schedulePreview();
   })));
+
   const save = make("input");
   save.type = "checkbox";
   save.checked = draft.save;
+  gameControl(save, !draft.save && (independent || current?.can_save !== true));
   save.addEventListener("change", () => {
     draft.save = save.checked;
     if (draft.save) {
       draft.rootSource = "";
       draft.root = 0;
     }
-    drawRootFields();
     schedulePreview();
   });
   const saveLabel = make("label", undefined, "check-label");
   saveLabel.append(save, make("span", "选择省耐跟跑"));
-  const saveGuide = make("p", "轮初同道最近前马的马鼻领先 1–2 格时，执行普通速度牌、全轮留在本道且不使用根性，即可省耐。少计一张牌的边际基础骰，再减至多 1 颗牌面额外骰。", "muted");
+  const reasons = list(current?.save_unavailable_reasons);
+  const explanation = independent ? "切回借势或省耐方式后可选省耐。"
+    : !current ? "正在确认省耐条件。"
+    : current.can_save ? "满足省耐条件。两项减骰会显示在预览里。"
+    : reasons.join(" ") || "当前计划无法省耐。";
+  const saveGuide = make("p", explanation, "muted");
   saveGuide.id = "save-guide";
   save.setAttribute("aria-describedby", saveGuide.id);
   elem.replaceChildren(head, fields, saveLabel, saveGuide);
+}
+
+function openingShiftLimit(current) {
+  const remaining = number(myHorse()?.opening_shift_remaining);
+  if (!current || draft.save || selectedCards().some((card) => cardId(card) === "Y21")) return 0;
+  return Math.min(remaining, number(current.opening_shift_max), 2 * number(current.forward_before_opening_cost));
 }
 
 function drawOpeningShiftFields() {
@@ -1336,18 +1411,18 @@ function drawOpeningShiftFields() {
   const horse = myHorse();
   const remaining = number(horse?.opening_shift_remaining);
   if (state.round < 1 || state.round > 3 || remaining <= 0) {
-    draft.openingShift = 0;
     elem.replaceChildren();
     elem.hidden = true;
     return;
   }
   elem.hidden = false;
-  const maximum = previewIsCurrent ? number(preview?.opening_shift_max, Math.min(4, remaining)) : Math.min(4, remaining);
-  const direction = horse.opening_shift_direction === -1 || horse.opening_shift_direction === "left" ? "向左" : "向右";
-  const options = Array.from({ length: Math.max(maximum, draft.openingShift) + 1 }, (_, steps) => ({
+  const maximum = openingShiftLimit(previewIsCurrent ? preview : null);
+  const direction = laneDirectionLabel(horse.opening_shift_direction === -1 || horse.opening_shift_direction === "left" ? -1 : 1);
+  const options = Array.from({ length: maximum + 1 }, (_, steps) => ({
     value: steps,
-    label: steps ? direction + " " + steps + " 道 · 少走 " + Math.ceil(steps / 2) + " 格" + (steps > maximum ? "（超当前上限）" : "") : "本轮不使用",
+    label: steps ? direction + " " + steps + " 道 · 少走 " + Math.ceil(steps / 2) + " 格" : "本轮不使用",
   }));
+  if (draft.openingShift > maximum) options.push({ value: draft.openingShift, label: "当前并道额度待确认", disabled: true });
   const control = selector(options, draft.openingShift, "末置并道", (value) => {
     draft.openingShift = Number(value);
     schedulePreview();
@@ -1361,7 +1436,23 @@ function drawOpeningShiftFields() {
   );
 }
 
-function drawSkillTarget(card, selected) {
+function redSkillTargets(id) {
+  const snapshot = state.round_snapshot || {};
+  const own = snapshot[humanId()];
+  if (!own) return [];
+  return list(state.horses).filter((horse) => {
+    const pid = horseId(horse);
+    const start = snapshot[pid];
+    if (pid === humanId() || horse.acted || !start || Math.abs(start.lane - own.lane) > 1) return false;
+    const gap = own.x - start.x;
+    if (id !== "R03") return Math.abs(gap) <= 4;
+    return gap > 0 && gap <= 6 && !Object.values(snapshot).some((position) => (
+      position.lane === own.lane && position.x > start.x && position.x < own.x
+    ));
+  });
+}
+
+function drawSkillTarget(card, selected, startLane) {
   const id = cardId(card);
   const cardTargetLabels = {
     Y02: "选择一张执行的速度牌",
@@ -1380,7 +1471,7 @@ function drawSkillTarget(card, selected) {
     draft.targets[uid] ||= {};
     if (selection === "") delete draft.targets[uid][name];
     else draft.targets[uid][name] = selection;
-    if (id === "Y20") drawPlanFields();
+    if (id === "Y20" || id === "Y16") drawPlanFields();
     schedulePreview();
   };
   if (Object.hasOwn(cardTargetLabels, id)) {
@@ -1394,8 +1485,7 @@ function drawSkillTarget(card, selected) {
     if (!options.length && id === "B09") row.append(make("p", "想减骰时，把普通换线移到前进之后。", "muted"));
   } else if (id === "Y16") {
     const label = cardName(card) + " · 最后加换一道";
-    const options = [{ value: "", label: "选择左或右" }, { value: -1, label: "向左一道" }, { value: 1, label: "向右一道" }];
-    row.append(field(label, selector(options, value.direction, label, (choice) => update("direction", choice === "" ? "" : Number(choice)))));
+    row.append(field(label, selector(laneDirectionOptions(startLane), value.direction, label, (choice) => update("direction", Number(choice)))));
   } else if (id === "B10") {
     const label = cardName(card) + "的耐受牌";
     const options = list(myHorse()?.tolerance).filter((entry) => number(entry.used) > 0).map((entry) => ({
@@ -1407,30 +1497,23 @@ function drawSkillTarget(card, selected) {
   } else if (id === "B13") {
     const trim = make("input");
     trim.type = "checkbox";
-    trim.disabled = !canTrimSpeed(selected);
-    trim.checked = !trim.disabled && value.trim === true;
+    const canTrim = canTrimSpeed(selected);
+    gameControl(trim, !canTrim);
+    trim.checked = canTrim && value.trim === true;
     trim.addEventListener("change", () => update("trim", trim.checked));
     const label = make("label", undefined, "check-label");
     label.append(trim, make("span", cardName(card) + " · 少前进一格，最多减两颗该牌印面骰"));
     row.append(label);
-    if (trim.disabled) row.append(make("p", "只执行一张牌面至少 4 格的普通速度牌时可选择调步。", "muted"));
+    if (!canTrim) row.append(make("p", "只执行一张牌面至少 4 格的普通速度牌时可选择调步。", "muted"));
   } else {
-    const snapshot = state.round_snapshot || {};
-    const ownStart = snapshot[humanId()];
-    const horses = list(state.horses).filter((horse) => {
-      if (horseId(horse) === humanId() || horse.acted === true) return false;
-      const start = snapshot[horseId(horse)];
-      return id === "R03" || (
-        ownStart && start && Math.abs(start.x - ownStart.x) <= 4 && Math.abs(start.lane - ownStart.lane) <= 1
-      );
-    });
-    const options = horses.map((horse) => ({ value: horseId(horse), label: horseName(horse) }));
+    const ownStart = state.round_snapshot?.[humanId()];
+    const options = redSkillTargets(id).map((horse) => ({ value: horseId(horse), label: horseName(horse) }));
     const label = cardName(card) + "的对象";
     const prompt = id === "R03" ? "选择轮初能向你借势的未行动后马" : "选择轮初四格内同道或邻道的未行动马";
     row.append(field(label, selector([{ value: "", label: prompt }, ...options], value.horse, label, (choice) => update("horse", choice))));
     if (id === "R01") {
       const lanes = ownStart ? [ownStart.lane - 1, ownStart.lane, ownStart.lane + 1].filter((lane) => lane >= 1 && lane <= 12) : [];
-      row.append(field("施压跑线", selector([{ value: "", label: "选择跑线" }, ...lanes.map((lane) => ({ value: lane, label: "第 " + lane + " 道" }))], value.lane, "施压跑线", (choice) => update("lane", choice === "" ? "" : Number(choice)))));
+      row.append(field("施压跑线", selector([{ value: "", label: "选择跑线" }, ...lanes.map((lane) => ({ value: lane, label: "第 " + lane + " 道" }))], value.lane, "施压跑线", (choice) => update("lane", choice === "" ? "" : Number(choice)), !options.length)));
     }
   }
   return row;
@@ -1452,6 +1535,7 @@ function makePlan() {
       number(entry.used) > 0 && cardUid(entry.card) === target.tolerance_uid
     ))) delete target.tolerance_uid;
     if (id === "B13" && !canTrimSpeed(selected)) delete target.trim;
+    if (["R01", "R02", "R03"].includes(id) && !redSkillTargets(id).some((horse) => horseId(horse) === target.horse)) delete target.horse;
     if (Object.keys(target).length) targets[uid] = target;
   }
   return {
@@ -1467,12 +1551,36 @@ function makePlan() {
   };
 }
 
+function reconcilePlanAvailability(result) {
+  let changed = false;
+  if (draft.save && result.can_save === false) {
+    draft.save = false;
+    changed = true;
+  }
+  if (draft.root && Array.isArray(result.root_options)) {
+    const source = result.root_options.find((entry) => entry.id === draft.rootSource);
+    const maximum = draft.rootMode === "independent" ? number(result.independent_root_max) : number(source?.max_root);
+    const hasSpeed = selectedCards().some((card) => cardKind(card) === "speed");
+    if (!hasSpeed || draft.root > maximum) {
+      draft.root = 0;
+      draft.rootSource = "";
+      changed = true;
+    }
+  }
+  if (draft.openingShift && Number.isFinite(result.opening_shift_max) && draft.openingShift > openingShiftLimit(result)) {
+    draft.openingShift = 0;
+    changed = true;
+  }
+  return changed;
+}
+
 function schedulePreview() {
   haltPreview();
   previewIsCurrent = false;
   drawRecoveryValues();
-  const commit = byId("commit-plan");
-  if (commit) commit.disabled = true;
+  drawRootFields();
+  drawOpeningShiftFields();
+  drawPreview();
   if (state?.phase !== "plan" || inFlight) return;
   const plan = makePlan();
   const epoch = previewEpoch;
@@ -1484,6 +1592,11 @@ function schedulePreview() {
       const response = await api({ action: "preview", plan }, previewController.signal);
       if (previewEpoch !== epoch || state.phase !== "plan") return;
       preview = response.preview || { valid: false, errors: [response.error || "本次预览未能完成。"] };
+      if (reconcilePlanAvailability(preview)) {
+        schedulePreview();
+        return;
+      }
+      previewPlan = plan;
       previewIsCurrent = true;
       drawRootFields();
       drawOpeningShiftFields();
@@ -1494,6 +1607,8 @@ function schedulePreview() {
       if (error.name === "AbortError" || epoch !== previewEpoch) return;
       preview = { valid: false, errors: ["不能预览：" + asText(error)] };
       previewIsCurrent = true;
+      drawRootFields();
+      drawOpeningShiftFields();
       drawPreview();
     }
   }, 130);
@@ -1504,7 +1619,9 @@ function drawPreview() {
   if (!out) return;
   out.setAttribute("aria-busy", String(!previewIsCurrent));
   out.replaceChildren(make("h3", "掷骰前预览"));
-  if (!preview) {
+  const commit = byId("commit-plan");
+  if (commit) gameControl(commit, !(previewIsCurrent && preview?.valid && previewPlan));
+  if (!previewIsCurrent || !preview) {
     out.append(make("p", "正在计算当前计划。", "muted"));
     return;
   }
@@ -1545,8 +1662,6 @@ function drawPreview() {
     }
   }
   if (preview.valid) out.append(make("p", "可以承诺。实跑仍以实际骰子和占位为准。", "preview-valid"));
-  const commit = byId("commit-plan");
-  if (commit) commit.disabled = !(previewIsCurrent && preview.valid);
 }
 
 function drawVouchers() {
@@ -1560,13 +1675,8 @@ function drawVouchers() {
     const summary = make("div");
     summary.append(make("h3", "固有凭证 · " + cardName(unique.card)), make("p", describeCard(unique.card)));
     const status = unique.used ? "已洗入抽牌堆"
-      : "翻牌后可兑换一次，随机洗匀抽牌堆。需要保留学习牌在堆顶时，先兑固有，再学习。";
-    const use = button(unique.used ? "已兑换" : "洗入固有技能", () => {
-      use.disabled = true;
-      dispatch("redeem_unique").finally(() => {
-        if (use.isConnected) use.disabled = !state?.player?.unique_voucher?.can_redeem;
-      });
-    }, undefined, unique.used || !unique.can_redeem);
+      : unique.unavailable_reason || "兑换后随机洗匀抽牌堆。要保留学习牌在堆顶，可以先兑换固有。";
+    const use = button(unique.used ? "已兑换" : "洗入固有技能", () => dispatch("redeem_unique"), undefined, !unique.can_redeem);
     use.id = "redeem-unique";
     row.append(summary, make("span", status, "muted"), use);
     out.append(row);
@@ -1582,26 +1692,26 @@ function drawVouchers() {
       : voucher.skill_id ? "已选技能 " + skillLabel(voucher.skill_id)
       : voucher.result || (voucher.amount ? "幅度 " + voucher.amount : "");
     if (detail) summary.append(make("p", asText(detail)));
+    if (!voucher.used && !voucher.queued && voucher.unavailable_reason) summary.append(make("p", voucher.unavailable_reason, "muted"));
     row.append(summary);
     const kind = String(voucher.kind || "");
     const replacing = kind === "replace" || (list(voucher.targets).length > 0 && kind !== "delete");
     const deleting = ["delete", "remove", "trim"].includes(kind);
-    const phaseAllowed = deleting ? state.phase === "cleanup" : state.phase === "plan";
-    const targets = replacing ? list(state.covered).filter((entry) => list(voucher.targets).includes(cardId(entry)))
-      : deleting ? list(state.player?.cleanup_cards) : [];
+    const eligible = new Set(list(voucher.eligible_target_uids));
+    const targets = (replacing ? list(state.covered) : deleting ? list(state.player?.cleanup_cards) : [])
+      .filter((entry) => eligible.has(cardUid(entry)));
     const candidates = targets.map((entry) => ({ value: cardUid(entry), label: cardName(entry) + " · " + cardId(entry) }));
     const use = button(voucher.queued ? "等待结算" : voucher.used ? "已兑现" : "兑现", () => {
       const fields = { voucher_id: voucher.id };
       if (targetSelect?.value) fields.target_uid = targetSelect.value;
       dispatch("voucher", fields);
-    }, undefined, Boolean(voucher.used || voucher.queued || !phaseAllowed || ((replacing || deleting) && !candidates.length)));
+    }, undefined, !voucher.can_redeem || ((replacing || deleting) && !candidates.length));
     let targetSelect = null;
     if ((replacing || deleting) && !voucher.used) {
-      targetSelect = selector(candidates.length ? candidates : [{ value: "", label: "当前没有可用目标" }], candidates[0]?.value || "", "凭证目标", () => {});
-      targetSelect.disabled = !phaseAllowed || !candidates.length;
+      targetSelect = selector(candidates.length ? candidates : [{ value: "", label: "当前没有可用目标" }], candidates[0]?.value || "", "凭证目标", () => {}, !voucher.can_redeem);
       row.append(targetSelect);
     } else {
-      row.append(make("span", phaseAllowed || voucher.used ? "" : deleting ? "个人结算后使用" : "规划时使用", "muted"));
+      row.append(make("span"));
     }
     row.append(use);
     out.append(row);
@@ -1629,7 +1739,7 @@ function drawCleanup(out) {
     details.append(items);
   }
   out.append(details);
-  const deletion = list(state.player?.vouchers).some((voucher) => voucher.kind === "delete" && !voucher.used);
+  const deletion = list(state.player?.vouchers).some((voucher) => voucher.kind === "delete" && voucher.can_redeem);
   if (deletion && list(state.player?.cleanup_cards).length) {
     out.append(make("p", "可以在下方养成凭证里选择本轮弃置的基础操作牌并移出。", "muted"));
   }
@@ -1662,10 +1772,15 @@ byId("show-setup").addEventListener("click", () => {
   updateSetup();
   if (!byId("setup-panel").hidden) byId("role-choice").focus();
 });
-byId("role-choice").addEventListener("change", drawRoleDescription);
+byId("role-choice").addEventListener("change", () => {
+  drawRoleDescription();
+  updateSetupAvailability();
+});
 byId("npc-count").addEventListener("input", updateFieldCount);
+byId("seed").addEventListener("input", updateSetupAvailability);
 byId("setup-form").addEventListener("submit", (event) => {
   event.preventDefault();
+  if (inFlight || !byId("setup-form").checkValidity()) return;
   const fields = { role: byId("role-choice").value, npc_mode: byId("initial-npc-mode").value, npc_count: byId("npc-count").valueAsNumber };
   if (byId("seed").value !== "") fields.seed = Number(byId("seed").value);
   dispatch("new_game", fields);
@@ -1682,7 +1797,7 @@ byId("import-save").addEventListener("click", () => byId("save-file").click());
 byId("save-file").addEventListener("change", async (event) => {
   const file = event.target.files[0];
   event.target.value = "";
-  if (!file) return;
+  if (!file || inFlight) return;
   try {
     const snapshot = JSON.parse(await file.text());
     await dispatch("load", { snapshot });

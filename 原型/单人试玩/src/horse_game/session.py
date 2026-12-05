@@ -696,6 +696,39 @@ class GameSession:
         card["type"] = card["kind"]
         return card
 
+    def _voucher_view(self, horse, voucher):
+        """Describe current redemption without spending stock or changing the voucher."""
+        result = deepcopy(voucher)
+        kind = voucher["kind"]
+        targets = []
+        reason = ""
+        order = self.s["order"]
+        index = self.s.get("turn_index", 0)
+        own_plan = (self.s["phase"] == "plan" and not horse["acted"]
+                    and index < len(order) and order[index] == horse["id"])
+        if kind == "replace":
+            targets = [card["uid"] for card in self.s.get("covered", {}).get(horse["id"], [])
+                       if card["card_id"] in voucher.get("targets", ())]
+        elif kind == "delete":
+            cleanup = set(horse.get("cleanup_cards", ()))
+            targets = [card["uid"] for card in horse["discard"] if card["uid"] in cleanup]
+        if voucher.get("used"):
+            reason = "这张凭证已经兑现。"
+        elif voucher.get("queued"):
+            reason = "这张凭证已安排结算。"
+        elif kind == "delete" and self.s["phase"] != "cleanup":
+            reason = "请在本人行动结束后的个人结果阶段删牌。"
+        elif kind != "delete" and not own_plan:
+            reason = "请在自己的翻牌规划阶段使用。"
+        elif kind in {"replace", "delete"} and not targets:
+            reason = "本轮没有符合条件的目标牌。"
+        elif kind in {"replace", "add", "learn"}:
+            card_id = voucher.get("skill_id") if kind == "learn" else voucher.get("result")
+            if self.s.get("stock", {}).get(card_id, 0) <= 0:
+                reason = "对应牌的公用库存已用完。"
+        result.update(can_redeem=not reason, unavailable_reason=reason, eligible_target_uids=targets)
+        return result
+
     def view(self):
         state = {key: deepcopy(self.s.get(key)) for key in (
             "phase", "round", "seed", "human_id", "npc_mode", "order", "previous_order",
@@ -706,6 +739,10 @@ class GameSession:
         state.update(roles=list(deepcopy(ROLES).values()), track=deepcopy(self._track()),
                      track_all=deepcopy(TRACK), history_available=bool(self._history), can_save=True,
                      cards=deepcopy(CARDS), npc_modes=MODES)
+        state["can_director"] = bool(
+            self._round_checkpoint and self.s["phase"] not in {"setup", "training", "skill_draft", "finished"}
+        )
+        state["director_unavailable_reason"] = "" if state["can_director"] else "导演摆位只能在比赛进行中使用。"
         state.update(default_npc_count=DEFAULT_NPC_COUNT, max_npc_count=MAX_NPC_COUNT,
                      npc_count=sum(not horse["human"] for horse in self.s["horses"].values()))
         state["pacer_tactics"] = deepcopy(PACER_TACTICS)
@@ -739,17 +776,20 @@ class GameSession:
         if horse:
             state["hand"] = [self._card_view(card) for card in horse["hand"]]
             state["covered"] = [self._card_view(card) for card in self.s.get("covered", {}).get("p0", [])]
-            state["player"] = {"vouchers": deepcopy(horse["vouchers"]),
+            state["player"] = {"vouchers": [self._voucher_view(horse, voucher) for voucher in horse["vouchers"]],
                                "discard": [self._card_view(card) for card in horse["discard"]],
                                "cleanup_cards": [self._card_view(card) for card in horse["discard"]
                                                  if card["uid"] in horse.get("cleanup_cards", [])],
                                "pending_heal": horse.get("pending_heal", 0)}
             unique = horse.get("unique_voucher")
             if unique:
+                own_plan = (self.s["phase"] == "plan" and not horse["acted"]
+                            and self.s["turn_index"] < len(self.s["order"])
+                            and self.s["order"][self.s["turn_index"]] == "p0")
+                reason = "固有凭证已经兑换。" if unique["used"] else "" if own_plan else "请在自己的翻牌规划阶段兑换。"
                 state["player"]["unique_voucher"] = {
                     **deepcopy(unique), "card": deepcopy(CARDS[unique["card_id"]]),
-                    "can_redeem": self.s["phase"] == "plan" and not horse["acted"]
-                                  and self.s["order"][self.s["turn_index"]] == "p0",
+                    "can_redeem": not reason, "unavailable_reason": reason,
                 }
         else:
             state.update(hand=[], covered=[], player={"vouchers": [], "discard": [], "cleanup_cards": [], "pending_heal": 0})

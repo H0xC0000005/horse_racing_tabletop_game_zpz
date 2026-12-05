@@ -15,12 +15,12 @@
       <p id="race-subheading" class="subheading">单人试玩 · 你指挥 1 匹，电脑指挥 11 匹</p>
     </div>
     <div class="toolbar" aria-label="赛局操作">
-      <button id="show-setup" type="button">新比赛</button>
+      <button id="show-setup" type="button" data-game-control="ready">新比赛</button>
       <button id="undo" type="button" disabled>撤回</button>
       <button id="export-save" type="button" disabled>导出存档</button>
       <button id="export-log" type="button" disabled>导出操作日志</button>
-      <button id="import-save" type="button">导入存档</button>
-      <input id="save-file" type="file" accept="application/json,.json" hidden>
+      <button id="import-save" type="button" data-game-control="ready">导入存档</button>
+      <input id="save-file" type="file" data-game-control="ready" accept="application/json,.json" hidden>
       <button id="show-rules" type="button">规则帮助</button>
     </div>
   </header>
@@ -40,10 +40,10 @@
       <p id="setup-meeting" class="muted"></p>
       <form id="setup-form" class="setup-form">
         <label>你指挥的马
-          <select id="role-choice" required></select>
+          <select id="role-choice" data-game-control="ready" required></select>
         </label>
         <label>陪跑练习模式
-          <select id="initial-npc-mode">
+          <select id="initial-npc-mode" data-game-control="ready">
             <option value="normal">自主</option>
             <option value="follow">跟住你</option>
             <option value="lead">争取领跑</option>
@@ -51,12 +51,12 @@
           </select>
         </label>
         <label>电脑马匹数量
-          <input id="npc-count" type="number" min="1" max="12" value="11" step="1" required aria-describedby="starting-field-note">
+          <input id="npc-count" type="number" min="1" max="12" value="11" step="1" required data-game-control="ready" aria-describedby="starting-field-note">
         </label>
         <label>随机种子
-          <input id="seed" type="number" step="1" placeholder="可留空">
+          <input id="seed" type="number" step="1" placeholder="可留空" data-game-control="ready">
         </label>
-        <button type="submit" class="primary">选好角色，开始养成</button>
+        <button id="start-race" type="submit" class="primary" data-game-control="blocked" disabled>选好角色，开始养成</button>
       </form>
       <p id="starting-field-note" class="muted"></p>
       <p id="role-description" class="muted"></p>
@@ -139,7 +139,7 @@
       <section class="panel" aria-labelledby="practice-heading">
         <h2 id="practice-heading">练习设置</h2>
         <label>陪跑练习模式
-          <select id="practice-npc-mode" aria-describedby="pacer-mode-note">
+          <select id="practice-npc-mode" data-game-control="ready" aria-describedby="pacer-mode-note">
             <option value="normal">自主</option>
             <option value="follow">跟住你</option>
             <option value="lead">争取领跑</option>
@@ -158,6 +158,7 @@
             <button type="button" data-director="pack">摆成马群</button>
             <button type="button" data-director="spread">拉开距离</button>
           </div>
+          <p id="director-status" class="muted"></p>
         </details>
       </section>
     </div>

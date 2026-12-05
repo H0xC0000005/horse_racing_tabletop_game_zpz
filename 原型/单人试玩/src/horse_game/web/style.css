@@ -49,6 +49,9 @@ input:not([type="checkbox"]), select {
   background: white;
 }
 input[type="checkbox"] { width: 1rem; height: 1rem; accent-color: var(--accent); }
+input:disabled, select:disabled { cursor: not-allowed; color: var(--muted); }
+select:disabled { background: #f0f3f2; }
+#director-status:empty { display: none; }
 :focus-visible { outline: 3px solid #186aa9; outline-offset: 2px; }
 label { display: block; font-size: .9rem; }
 label > select, label > input:not([type="checkbox"]) { margin-top: .24rem; }
