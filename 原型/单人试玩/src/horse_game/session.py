@@ -8,6 +8,7 @@ from .data import (BALANCE_VERSION, CARDS, CURVE_HIT_LOSS, EVENTS, RACE_MEETING,
                    SKILL_DRAFT_POOL, SKILL_DRAFT_ROUNDS, STOCKS, TRACK,
                    _add, _learn, _replace, _resource)
 from .engine import GameError, apply_field, draw, make_horse, preview, resolve, round_snapshot
+from .labels import horse_label
 from .opening import expire_opening_shift, setup_opening_shift
 from .pacer import PACER_TACTICS
 
@@ -218,7 +219,7 @@ class GameSession:
                   "director_used": False, "rankings": []}
         self._round_checkpoint = None
         meeting = self.s["meeting"]
-        self._log(f"{meeting['course_name']} · {meeting['race_name']}：你控制{horses['p0']['name']}，{npc_count} 匹通用陪跑马形成马群。种子 {seed}。")
+        self._log(f"{meeting['course_name']} · {meeting['race_name']}。{horse_label(horses['p0'])}与 {npc_count} 匹通用陪跑马同场。种子 {seed}。")
         if len(horses) > 12:
             self._log("超过十二匹时分两排出闸，后排落后一马身；起跑位置随机分配。")
         self._deal_training()
@@ -318,7 +319,7 @@ class GameSession:
                     for pid in group:
                         keys[pid].append(self.rng.randint(1, 6))
         self.s["order"] = sorted(keys, key=lambda pid: keys[pid], reverse=True)
-        self._log("出闸顺序：" + " → ".join(self.s["horses"][pid]["name"] for pid in self.s["order"]))
+        self._log("出闸顺序：" + " → ".join(horse_label(self.s["horses"][pid]) for pid in self.s["order"]))
         self._begin_round(1)
 
     def _begin_round(self, number):
@@ -350,7 +351,7 @@ class GameSession:
             raise GameError("只能盖当前手牌中的牌。")
         self.s["covered"][pid] = [available[uid] for uid in uids]
         horse["hand"] = [card for card in horse["hand"] if card["uid"] not in set(uids)]
-        self._log(f"{horse['name']}盖下 {len(uids)} 张牌。")
+        self._log(f"{horse_label(horse)}盖下 {len(uids)} 张牌。")
         self.s["cover_index"] += 1
 
     def _plan(self, pid, plan):
@@ -417,7 +418,7 @@ class GameSession:
             else:
                 raise GameError("未知的养成凭证类型。")
         voucher["used"] = True
-        self._log(f"{horse['name']}亮出「{voucher['event_name']}」凭证：{voucher['label']}")
+        self._log(f"{horse_label(horse)}亮出「{voucher['event_name']}」凭证：{voucher['label']}")
 
     def _redeem_unique(self):
         pid = self.s["human_id"]
@@ -432,7 +433,7 @@ class GameSession:
         horse["deck"].append(card)
         self.rng.shuffle(horse["deck"])
         voucher.update(used=True, card_uid=card["uid"])
-        self._log(f"{horse['name']}兑换固有「{CARDS[card['card_id']]['name']}」，洗入当前抽牌堆。须正常抽到、盖牌和发动，不即时生效。")
+        self._log(f"{horse_label(horse)}兑换固有「{CARDS[card['card_id']]['name']}」，洗入当前抽牌堆。须正常抽到、盖牌和发动，不即时生效。")
 
     def _npc_vouchers(self, pid, cleanup=False):
         horse = self.s["horses"][pid]
@@ -699,6 +700,7 @@ class GameSession:
         state = {key: deepcopy(self.s.get(key)) for key in (
             "phase", "round", "seed", "human_id", "npc_mode", "order", "previous_order",
             "log", "last_result", "field_result", "director_used", "rankings", "balance_version", "meeting")}
+        state["round_snapshot"] = deepcopy(self.s.get("snapshot", {}))
         if not state["meeting"]:
             state["meeting"] = deepcopy(RACE_MEETING)
         state.update(roles=list(deepcopy(ROLES).values()), track=deepcopy(self._track()),

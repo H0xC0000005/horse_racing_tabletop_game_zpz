@@ -12,6 +12,7 @@ from .data import (CARDS, CURVE_HIT_LOSS, EVENTS, INDEPENDENT_ROOT_MAX_BONUS,
                    PACER_SPEED_RANGE, RACE_MEETING, ROLES, SKILL_DRAFT_POOL,
                    SKILL_DRAFT_ROUNDS, TRACK)
 from .pacer import PACER_STAGE_STARTS, PACER_TACTICS, SPRINT_PREPARATION_RULE
+from .labels import horse_label, horse_number
 
 
 LOG_DIR = Path(__file__).resolve().parents[2] / "试玩日志"
@@ -35,6 +36,7 @@ def _summary(state):
         tolerance = horse.get("tolerance", ())
         horses[pid] = {
             "name": horse.get("name"), "role": horse.get("role"),
+            "number": horse_number(horse), "label": horse_label(horse),
             "style": horse.get("style"),
             "x": horse.get("x"), "lane": horse.get("lane"), "q": horse.get("q"),
             "stamina_used": stamina, "stamina_remaining": horse.get("stamina_max", 0) - stamina,
@@ -208,6 +210,10 @@ class Recorder:
                                    "carry_remainder": True},
                       "recover_other_card_decay": "per_other_executed_card_before_clipping_self_excluded",
                       "recovery_movement": "stationary_no_rear_clearance_or_push",
+                      "skill_position_checks": "round_start_snapshot",
+                      "movement_collision_checks": "current_positions",
+                      "root_target_checks": "round_start_geometry_with_live_acted_reference_and_guts",
+                      "log_horse_identity": "stable_p_number_matches_board_human_label_you",
                       "opening_shift": {"last_round": OPENING_SHIFT_LAST_ROUND,
                                         "max_per_round": OPENING_SHIFT_PER_ROUND,
                                         "left_budget": "max(0,gate_lane-2)", "right_budget": "max(0,11-gate_lane)",

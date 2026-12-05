@@ -155,15 +155,18 @@ def _targets(rows, horses, pid, context, moves):
     lane_cards = {entry["uid"]: CARDS[entry["card_id"]] for entry in rows if CARDS[entry["card_id"]]["kind"] == "lane"}
     ordered_moves = sorted(moves, key=lambda move: lane_cards[move["uid"]]["dice"], reverse=True)
     inward = _inward_direction(context["track"])
-    near = sorted(
-        (
-            rival for other, rival in horses.items()
-            if other != pid and not rival["acted"]
-            and abs(horse["lane"] - rival["lane"]) <= 1 and abs(horse["x"] - rival["x"]) <= 4
-        ),
-        key=lambda rival: abs(horse["x"] - rival["x"]),
-    )
     snapshot = context["snapshot"]
+    own_start = snapshot[pid]
+    near = min(
+        (
+            other for other, start in snapshot.items()
+            if other != pid and not horses[other]["acted"]
+            and abs(own_start["lane"] - start["lane"]) <= 1
+            and abs(own_start["x"] - start["x"]) <= 4
+        ),
+        key=lambda other: abs(own_start["x"] - snapshot[other]["x"]),
+        default=None,
+    )
     targets = {}
     for entry in rows:
         card_id, uid = entry["card_id"], entry["uid"]
@@ -186,8 +189,8 @@ def _targets(rows, horses, pid, context, moves):
             targets[uid] = {"tolerance_uid": used_buffers.pop(0)["card"]["uid"]}
         elif card_id == "B11" and reusable and context["round"] < 18:
             targets[uid] = {"card_uid": reusable.pop(0)["uid"]}
-        elif card_id in ("R01", "R02") and near:
-            targets[uid] = {"horse": near[0]["id"], "lane": near[0]["lane"]}
+        elif card_id in ("R01", "R02") and near is not None:
+            targets[uid] = {"horse": near, "lane": snapshot[near]["lane"]}
         elif card_id == "R03":
             rival = next(
                 (

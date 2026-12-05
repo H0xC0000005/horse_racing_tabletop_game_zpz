@@ -17,6 +17,7 @@ from bisect import bisect_right
 
 from .engine import GameError, _by_id, _marks, _occupied, _walk
 from .data import PACER_FINAL_BONUS, PACER_MAX_SPEED, PACER_SPEED_RANGE
+from .labels import horse_label
 from .opening import opening_shift_cost, opening_shift_direction, opening_shift_max
 
 
@@ -297,7 +298,7 @@ def resolve_pacer(horses, pid, context, rng, mode="normal", human_id="p0", human
     reason_text = "，" + "、".join(reasons) if reasons else ""
     style_text = f"（{tactic['label']}）" if tactic else ""
     return {
-        "log": [f"{horse['name']}{style_text}计划 {speed} 格，{action}，实际前进 {choice['forward']} 格{reason_text}。"],
+        "log": [f"{horse_label(horse)}{style_text}计划 {speed} 格，{action}，实际前进 {choice['forward']} 格{reason_text}。"],
         "rolls": [],
         "actual": {
             "x": end_x, "lane": end_lane, "forward": choice["forward"], "retreat": 0,

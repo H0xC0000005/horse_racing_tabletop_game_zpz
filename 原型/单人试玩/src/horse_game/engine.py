@@ -3,6 +3,7 @@
 from .data import (CARDS, CURVE_HIT_LOSS, INDEPENDENT_ROOT_MAX_BONUS, INDEPENDENT_ROOT_RATE,
                    LANE_DAMAGE_COST, OVERFLOW_DAMAGE, PUBLIC_DECK, ROLES)
 from .opening import opening_shift_cost, opening_shift_direction, opening_shift_max
+from .labels import horse_label
 
 
 class GameError(ValueError):
@@ -104,14 +105,14 @@ def _root_options(horses, horse, snapshot, round_number):
     available = horse["guts_max"] - horse["guts"]
     for pid in source_candidates(horses, horse["id"], snapshot):
         source = horses.get(pid)
-        if not source or not source["acted"]:
+        if not source:
             continue
-        q = source["q"]
-        if q:
-            options.append({
-                "id": pid, "name": source["name"], "q": q,
-                "max_root": min(4, q, available),
-            })
+        q = source["q"] if source["acted"] else 0
+        options.append({
+            "id": pid, "name": source["name"], "q": q,
+            "acted": source["acted"], "start_x": snapshot[pid]["x"], "start_lane": snapshot[pid]["lane"],
+            "max_root": min(4, q, available),
+        })
     return options
 
 
@@ -169,12 +170,7 @@ def _draft_source(horses, horse, snapshot):
             continue
         if initial["x"] - origin["x"] > 4:
             return None
-        if not other["acted"] or other["lane"] != origin["lane"] or other["x"] <= horse["x"]:
-            return None
-        if any(
-            runner["lane"] == origin["lane"] and horse["x"] < runner["x"] < other["x"]
-            for runner in horses.values()
-        ):
+        if not other["acted"]:
             return None
         return other
     return None
@@ -189,21 +185,27 @@ def _card_target(requested, candidates, errors, message):
     return requested
 
 
-def _skill_effects(rows, speed_cards, lanes, actions, horses, horse, cells, plan, context):
-    """Read effects from the committed cards and the board before preparation."""
+def _skill_effects(rows, speed_cards, lanes, actions, horses, horse, plan, context):
+    """Use round-start geometry for triggers, live resources and committed plans for costs."""
     by_speed = {instance["uid"]: card["speed"] for instance, card in speed_cards}
     speeds = {instance["uid"]: card for instance, card in speed_cards}
     committed = {instance["uid"]: card for instance, card in rows}
     targets = plan.get("targets", {})
     if not isinstance(targets, dict):
         targets = {}
-    x, lane = horse["x"], horse["lane"]
+    positions = context["snapshot"]
+    origin = positions[horse["id"]]
+    x, lane = origin["x"], origin["lane"]
     track = context["track"]
     round_number = context["round"]
     advance_lane = lane + sum(move["direction"] * move["steps"] for move in actions["before"])
     bend = track.get("direction")
     inward = -1 if bend == "left" else 1
-    others = [other for other in horses.values() if other["id"] != horse["id"]]
+    others = [
+        {"id": pid, "x": position["x"], "lane": position["lane"]}
+        for pid, position in positions.items() if pid != horse["id"]
+    ]
+    snapshot_cells = _occupied(positions, horse["id"])
     boxed = (
         any(0 < other["x"] - x <= 4 for other in others)
         and any(0 < x - other["x"] <= 4 for other in others)
@@ -281,31 +283,31 @@ def _skill_effects(rows, speed_cards, lanes, actions, horses, horse, cells, plan
             result["speed"] += 4
         elif effect == "Y07":
             if not any(0 < x - other["x"] <= 2 for other in others):
-                result["errors"].append("再见一步需要后方两格内有竞马。")
+                result["errors"].append("再见一步需要轮初后方两格内有竞马。")
             result["speed"] += 4
         elif effect == "Y08":
             previous = context.get("previous_order", [])
             pid = horse["id"]
             later = previous[previous.index(pid) + 1:] if pid in previous else []
             if (
-                max(other["x"] for other in horses.values()) - x > 4
+                round_number == 1 or max(position["x"] for position in positions.values()) - x > 4
                 or not any(other["id"] in later and other["x"] >= x for other in others)
             ):
-                result["errors"].append("头部争先需要接近头马，且有上轮较晚行动的马已经追平或超过。")
+                result["errors"].append("头部争先需要轮初接近头马，且有上轮较晚行动的马已追平或超过；首轮不能发动。")
             result["speed"] += 5
         elif effect == "Y09":
             if not any(abs(lane - other["lane"]) == 1 and abs(x - other["x"]) <= 1 for other in others):
-                result["errors"].append("并肩较量需要相邻道有马并肩。")
+                result["errors"].append("并肩较量需要轮初相邻道有马并肩。")
             result["speed"] += 4
         elif effect == "Y10":
             if not track.get("curve") or _zone(lane, track) != "outer":
-                result["errors"].append("外区发力只能在弯道外侧四道发动。")
+                result["errors"].append("外区发力需要轮初身在本轮弯道的外侧四道。")
             result["speed"] += 5
         elif effect == "Y11":
             if not speeds or abs(advance_lane - lane) != 1 or any(
-                (advance_lane, x + ahead) in cells for ahead in range(1, 5)
+                (advance_lane, x + ahead) in snapshot_cells for ahead in range(1, 5)
             ):
-                errors.append("空隙开路需要速度牌，并先换入前方四格空着的相邻道。")
+                errors.append("空隙开路需要速度牌，并先换入轮初图中前方四格空着的相邻道。")
             result["speed"] += 4
         elif effect == "Y12":
             if len(speeds) < 2:
@@ -326,7 +328,7 @@ def _skill_effects(rows, speed_cards, lanes, actions, horses, horse, cells, plan
         elif effect == "Y14":
             nearby = sum(abs(other["lane"] - lane) <= 1 and abs(other["x"] - x) <= 4 for other in others)
             if not speeds or nearby > 1:
-                errors.append("天宽路阔需要普通速度牌，且同道及邻道四格内至多一匹其他马。")
+                errors.append("天宽路阔需要普通速度牌，且轮初同道及邻道四格内至多一匹其他马。")
             result["speed"] += 4
         elif effect == "Y15":
             if not speeds or not any(basic["kind"] == "recover" for _, basic in rows):
@@ -359,7 +361,7 @@ def _skill_effects(rows, speed_cards, lanes, actions, horses, horse, cells, plan
             if not speeds or not any(
                 abs(other["lane"] - lane) <= 1 and 3 <= other["x"] - x <= 6 for other in others
             ):
-                errors.append("一箭之距需要普通速度牌，同道或邻道前方三至六格内须有马。")
+                errors.append("一箭之距需要普通速度牌，轮初同道或邻道前方三至六格内须有马。")
             result["speed"] += 4
         elif effect == "Y20":
             candidates = {
@@ -463,21 +465,22 @@ def _skill_effects(rows, speed_cards, lanes, actions, horses, horse, cells, plan
         elif effect in ("R01", "R02", "R03"):
             rival_id = target.get("horse")
             rival = horses.get(rival_id) if isinstance(rival_id, str) else None
-            allowed = rival is not None and rival_id != horse["id"] and not rival["acted"]
+            rival_position = positions.get(rival_id) if isinstance(rival_id, str) else None
+            allowed = rival is not None and rival_position is not None and rival_id != horse["id"] and not rival["acted"]
             if effect == "R03":
                 allowed = allowed and horse["id"] in source_candidates(
                     horses, rival_id, context["snapshot"]
                 )
             else:
-                allowed = allowed and abs(rival["x"] - x) <= 4 and abs(rival["lane"] - lane) <= 1
+                allowed = allowed and abs(rival_position["x"] - x) <= 4 and abs(rival_position["lane"] - lane) <= 1
             if not allowed:
-                result["errors"].append(f"{card['name']}需要一个符合距离和时点的未行动目标。")
+                result["errors"].append(f"{card['name']}需要轮初符合距离条件、目前尚未行动的目标。")
             else:
                 mark = {"kind": effect, "source": horse["id"], "round": round_number, "amount": 2}
                 if effect == "R01":
                     target_lane = target.get("lane")
                     if type(target_lane) is not int or not 1 <= target_lane <= 12 or abs(target_lane - lane) > 1:
-                        result["errors"].append("近线施压须指定自己当前或相邻的一道。")
+                        result["errors"].append("近线施压须指定自己轮初所在道或相邻的一道。")
                     else:
                         mark["lane"] = target_lane
                         result["red"].append((rival_id, mark))
@@ -600,7 +603,7 @@ def preview(horses, pid, plan, context):
     if seen_moves != set(lanes):
         errors.append("请为每张已选换线牌指定方向、道数和时点。")
 
-    skill = _skill_effects(rows, speed_cards, lanes, actions, horses, horse, cells, plan, context)
+    skill = _skill_effects(rows, speed_cards, lanes, actions, horses, horse, plan, context)
     errors.extend(skill["errors"])
     doubled = set(skill["double_lanes"])
     lane_max = {uid: card["lane"] * (2 if uid in doubled else 1) + skill["lane"] for uid, card in lanes.items()}
@@ -838,7 +841,7 @@ def resolve(horses, pid, plan, context, rng):
     horse["deck"][:0] = top_current
 
     log = [
-        f"{horse['name']}执行 {len(chosen)} 张牌，掷 {len(rolls)} 颗行动骰。"
+        f"{horse_label(horse)}执行 {len(chosen)} 张牌，掷 {len(rolls)} 颗行动骰。"
     ]
     executed_names = [
         CARDS[instance["card_id"]]["name"] for instance in covered
@@ -932,7 +935,7 @@ def apply_field(horses, track, rng):
         horse["x"] -= loss
         horse["mud"] = horse["lane"] in muddy_lanes
         if horse["mud"]:
-            log.append(f"{horse['name']}下轮受烂地影响。")
+            log.append(f"{horse_label(horse)}下轮受烂地影响。")
         details[pid] = {
             "zone": zone, "band": band, "dice_count": dice_count,
             "loss": loss, "mud": horse["mud"],

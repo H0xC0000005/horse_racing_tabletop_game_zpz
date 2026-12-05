@@ -1238,11 +1238,14 @@ function drawRootFields() {
 
   const available = list(preview?.root_options);
   const chosen = available.find((entry) => String(entry.id) === draft.rootSource);
-  const options = available.map((entry) => ({
-    value: entry.id,
-    label: (entry.name || entry.id) + " · 参照 " + entry.q + " 格",
-    disabled: !entry.max_root,
-  }));
+  const options = available.map((entry) => {
+    const badge = horseNumber(entry);
+    const prefix = badge === undefined ? "" : badge + "号 · ";
+    const name = horseId(entry) === humanId() ? "你" : prefix + (entry.name || entry.id);
+    const afterAction = entry.q ? "参照 " + entry.q + " 格" : "本轮无可借参照";
+    const reference = entry.acted === false ? "尚未行动" : afterAction;
+    return { value: entry.id, label: name + " · 轮初目标 · " + reference, disabled: !entry.max_root };
+  });
   if (draft.rootSource && !chosen) options.push({ value: draft.rootSource, label: "原前马需要重新确认" });
   fields.append(field("根性参照", selector([{ value: "", label: "不借势" }, ...options], draft.rootSource, "根性参照", (value) => {
     draft.rootSource = value;
@@ -1361,18 +1364,21 @@ function drawSkillTarget(card, selected) {
     row.append(label);
     if (trim.disabled) row.append(make("p", "只执行一张牌面至少 4 格的普通速度牌时可选择调步。", "muted"));
   } else {
-    const own = myHorse();
+    const snapshot = state.round_snapshot || {};
+    const ownStart = snapshot[humanId()];
     const horses = list(state.horses).filter((horse) => {
       if (horseId(horse) === humanId() || horse.acted === true) return false;
-      return id === "R03" || (Math.abs(horse.x - own.x) <= 4 && Math.abs(horse.lane - own.lane) <= 1);
+      const start = snapshot[horseId(horse)];
+      return id === "R03" || (
+        ownStart && start && Math.abs(start.x - ownStart.x) <= 4 && Math.abs(start.lane - ownStart.lane) <= 1
+      );
     });
     const options = horses.map((horse) => ({ value: horseId(horse), label: horseName(horse) }));
     const label = cardName(card) + "的对象";
-    const prompt = id === "R03" ? "选择轮初能向你借势的未行动后马" : "选择四格内同道或邻道的未行动马";
+    const prompt = id === "R03" ? "选择轮初能向你借势的未行动后马" : "选择轮初四格内同道或邻道的未行动马";
     row.append(field(label, selector([{ value: "", label: prompt }, ...options], value.horse, label, (choice) => update("horse", choice))));
     if (id === "R01") {
-      const ownLane = number(myHorse()?.lane);
-      const lanes = [ownLane - 1, ownLane, ownLane + 1].filter((lane) => lane >= 1 && lane <= 12);
+      const lanes = ownStart ? [ownStart.lane - 1, ownStart.lane, ownStart.lane + 1].filter((lane) => lane >= 1 && lane <= 12) : [];
       row.append(field("施压跑线", selector([{ value: "", label: "选择跑线" }, ...lanes.map((lane) => ({ value: lane, label: "第 " + lane + " 道" }))], value.lane, "施压跑线", (choice) => update("lane", choice === "" ? "" : Number(choice)))));
     }
   }
