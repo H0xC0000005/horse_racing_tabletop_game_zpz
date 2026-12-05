@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>荃湾竞马场 · 单人试玩</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="page-header">
+    <div>
+      <h1 id="course-name">荃湾竞马场</h1>
+      <p id="race-subheading" class="subheading">单人试玩 · 你指挥 1 匹，电脑指挥 11 匹</p>
+    </div>
+    <div class="toolbar" aria-label="赛局操作">
+      <button id="show-setup" type="button">新比赛</button>
+      <button id="undo" type="button" disabled>撤回</button>
+      <button id="export-save" type="button" disabled>导出存档</button>
+      <button id="export-log" type="button" disabled>导出操作日志</button>
+      <button id="import-save" type="button">导入存档</button>
+      <input id="save-file" type="file" accept="application/json,.json" hidden>
+      <button id="show-rules" type="button">规则帮助</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="panel stage-panel" aria-labelledby="phase-heading">
+      <ol id="phase-steps" class="steps" aria-label="比赛步骤"></ol>
+      <div>
+        <h2 id="phase-heading">正在读取比赛</h2>
+        <p id="phase-guide" class="muted"></p>
+      </div>
+      <p id="feedback" class="feedback" role="status" aria-live="polite" hidden></p>
+    </section>
+
+    <section id="setup-panel" class="panel" aria-labelledby="setup-heading" hidden>
+      <h2 id="setup-heading">开一场比赛</h2>
+      <p id="setup-meeting" class="muted"></p>
+      <form id="setup-form" class="setup-form">
+        <label>你指挥的马
+          <select id="role-choice" required></select>
+        </label>
+        <label>陪跑练习模式
+          <select id="initial-npc-mode">
+            <option value="normal">自主</option>
+            <option value="follow">跟住你</option>
+            <option value="lead">争取领跑</option>
+            <option value="pack">保持马群</option>
+          </select>
+        </label>
+        <label>电脑马匹数量
+          <input id="npc-count" type="number" min="1" max="12" value="11" step="1" required aria-describedby="starting-field-note">
+        </label>
+        <label>随机种子
+          <input id="seed" type="number" step="1" placeholder="可留空">
+        </label>
+        <button type="submit" class="primary">选好角色，开始养成</button>
+      </form>
+      <p id="starting-field-note" class="muted"></p>
+      <p id="role-description" class="muted"></p>
+    </section>
+
+    <section id="race-panel" class="panel" aria-labelledby="race-heading" hidden>
+      <div class="race-meeting">
+        <h2 id="race-heading"><span id="meeting-name"></span><span id="meeting-details" class="meeting-details"></span></h2>
+        <p id="meeting-note" class="muted" hidden></p>
+      </div>
+      <div class="race-heading">
+        <div>
+          <p id="race-distance" class="race-distance"></p>
+          <p id="race-caption" class="muted"></p>
+          <ul id="curve-bands" class="curve-bands" aria-label="当前弯道各区骰数" hidden></ul>
+        </div>
+        <div id="course" class="course" aria-label="全场赛程示意"></div>
+      </div>
+      <div class="board-scroll">
+        <div id="board" class="board"></div>
+      </div>
+      <div id="tactic-legend" class="tactic-legend" hidden>
+        <span>陪跑战术</span>
+        <ul id="tactic-legend-list" aria-label="陪跑战术图例"></ul>
+      </div>
+      <div id="horse-summary" class="horse-summary" aria-label="比赛状态"></div>
+      <details>
+        <summary>查看全场赛况</summary>
+        <div id="track-table"></div>
+      </details>
+    </section>
+
+    <section id="decision-panel" class="panel" aria-labelledby="decision-heading" hidden>
+      <div class="section-heading">
+        <h2 id="decision-heading">轮到你</h2>
+        <span id="decision-count" class="muted"></span>
+      </div>
+      <div id="decisions"></div>
+    </section>
+
+    <section id="vouchers-panel" class="panel" aria-labelledby="vouchers-heading" hidden>
+      <h2 id="vouchers-heading">赛前凭证</h2>
+      <div id="vouchers" class="voucher-list"></div>
+    </section>
+
+    <details id="drafted-skills-panel" class="panel" hidden>
+      <summary>赛前选入的技能</summary>
+      <div id="drafted-skills"></div>
+    </details>
+
+    <div id="race-details" class="lower-panels" hidden>
+      <section class="panel" aria-labelledby="log-heading">
+        <h2 id="log-heading">比赛记录</h2>
+        <div id="race-log" class="race-log" tabindex="0"></div>
+      </section>
+      <section class="panel" aria-labelledby="practice-heading">
+        <h2 id="practice-heading">练习设置</h2>
+        <label>陪跑练习模式
+          <select id="practice-npc-mode" aria-describedby="pacer-mode-note">
+            <option value="normal">自主</option>
+            <option value="follow">跟住你</option>
+            <option value="lead">争取领跑</option>
+            <option value="pack">保持马群</option>
+          </select>
+        </label>
+        <p id="pacer-mode-note" class="muted">自主模式下，各匹陪跑马按自己的战术行动。</p>
+        <p id="session-seed" class="muted"></p>
+        <p id="recording-status" class="muted" hidden></p>
+        <details>
+          <summary>摆出练习局面</summary>
+          <p class="muted">这些按钮人为调整马的位置。调整会写入比赛记录，便于复盘和撤回。</p>
+          <div class="toolbar" id="director-buttons">
+            <button type="button" data-director="follow">跟在前马后</button>
+            <button type="button" data-director="lead">让本人领跑</button>
+            <button type="button" data-director="pack">摆成马群</button>
+            <button type="button" data-director="spread">拉开距离</button>
+          </div>
+        </details>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="training-skill-preview" aria-labelledby="training-skill-heading">
+    <div class="section-heading">
+      <h2 id="training-skill-heading">技能效果</h2>
+      <form method="dialog"><button autofocus>关闭</button></form>
+    </div>
+    <ul id="training-skill-list" class="training-skill-list"></ul>
+  </dialog>
+
+  <dialog id="rules">
+    <div class="section-heading">
+      <h2>怎样跑完一场</h2>
+      <form method="dialog"><button>关闭</button></form>
+    </div>
+    <ol class="help-list">
+      <li><strong>养成。</strong> 每次看一件事件并选一项，共四件。学习选项里也要确定技能。</li>
+      <li><strong>竞技场选技。</strong> 养成后进行三轮二选一，每轮展示两张未出现过的技能。技能池有 22 种黄技和 14 种蓝技。三张所选技能直接洗入你的牌组，之后抽 8 张起手牌。</li>
+      <li><strong>固有凭证。</strong> 新局的固有技能从凭证取得。翻牌后、承诺前可兑换一次，随机洗入当前抽牌堆，之后按普通方式抽牌和出牌。若需要保留学习技能在牌堆顶，可以先兑换固有。</li>
+      <li><strong>盖牌、规划。</strong> 你先盖候选牌，轮到自己后再决定执行哪些。盖了却放弃的牌也可能产生基础骰。执行的普通速度合成一段前进，换线排在它之前或之后。</li>
+      <li><strong>读棋盘。</strong> 一匹马占同道前后两格。往前被挡会停在前马身后，风险照付。换线逐道检查两格马身，存耐前必须能完成全部后退。</li>
+      <li><strong>起跑并道。</strong> 前三轮可用起跑道给予的内移额度，每轮最多 4 道。每并 2 道从前进中扣 1 格，向上取整，付不起就不能并道。并道排在所有动作之后，检查占位，不占执行牌位或加骰。承诺后即扣费和额度，余下额度在第三轮场地结算后到期。</li>
+      <li><strong>存耐。</strong> 每张存耐牌每多搭一张其他执行牌，回复就少 1 点，最低为零。另一张存耐也算。根性、凭证和起跑并道不计牌数。回复为零时仍须照牌面后退。</li>
+      <li><strong>承诺并结算。</strong> 准备好耐力和临耐后掷行动骰。4、5、6 都是命中。未承接的每次命中给 3 点妨害，沿预排路线倒着扣，整段换线用 2 点，前进每格用 1 点。</li>
+      <li><strong>跟跑或用根性。</strong> 可以按条件省耐，或选一匹已行动的前马，按每点根性加 1 格借势。第 15–18 轮还可以独立冲刺，执行普通速度时花 2 或 4 点加 1 或 2 格。三种方式一轮只选一种。</li>
+      <li><strong>场地、补牌。</strong> 全员行动后处理弯道与烂地。弯道按最后跑线共同失位。沾上的烂地在下轮给高速牌加骰。</li>
+      <li><strong>冲线。</strong> 第十八轮照常跑完，场地处理后的最终相对位置决定名次，并排记并列。</li>
+    </ol>
+  </dialog>
+</body>
+</html>

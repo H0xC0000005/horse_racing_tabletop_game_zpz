@@ -1,0 +1,54 @@
+# Local assistant instructions and scratch work
+AGENTS.md
+.agents/
+.codex/
+/work/
+
+# Play logs, experiment records, saved test sessions and analysis working files
+试玩日志/
+验证记录/
+分析材料/
+实验记录/
+测试日志/
+*.jsonl
+*.log
+
+# Python and tool caches / generated build output
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.cache/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Local environments, credentials and editor settings
+.venv/
+venv/
+env/
+envs/
+.conda/
+.env
+.env.*
+!.env.example
+.aws/
+.vscode/
+.idea/
+*.code-workspace
+
+# OS and temporary files
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*~

@@ -1,0 +1,1599 @@
+"use strict";
+
+const byId = (id) => document.getElementById(id);
+const list = (value) => Array.isArray(value) ? value : [];
+const number = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
+const humanId = () => state?.human_id || "p0";
+const horseId = (horse) => horse?.id ?? horse?.pid ?? horse?.player_id;
+const cardId = (card) => card?.card_id ?? card?.id;
+const cardUid = (card) => card?.uid;
+const cardKind = (card) => card?.kind ?? card?.type ?? "";
+const asText = (value) => typeof value === "string" ? value : value?.message || value?.label || String(value ?? "");
+const horseName = (horse) => horse?.name || horse?.role_name || horseId(horse) || "赛马";
+const horseTactic = (horse) => horse.pacer ? state?.pacer_tactics?.[horse.style] : undefined;
+const cardName = (card) => card?.name || cardId(card) || "卡牌";
+const myHorse = () => list(state?.horses).find((horse) => horseId(horse) === humanId());
+const activeHorseId = () => state?.phase === "cleanup" ? humanId() : state?.current_actor;
+const make = (tag, text, className) => {
+  const elem = document.createElement(tag);
+  if (text !== undefined) elem.textContent = text;
+  if (className) elem.className = className;
+  return elem;
+};
+const svg = (tag, attributes, text) => {
+  const elem = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attributes)) elem.setAttribute(name, value);
+  if (text !== undefined) elem.textContent = text;
+  return elem;
+};
+
+const steps = [
+  ["setup", "选角"],
+  ["training", "养成"],
+  ["skill_draft", "竞技场选技"],
+  ["cover", "盖牌"],
+  ["plan", "规划与行动"],
+  ["cleanup", "个人结果"],
+  ["discard", "弃补牌"],
+  ["round_end", "轮末"],
+  ["finished", "完赛"],
+];
+const guides = {
+  setup: "选一匹马，再决定陪跑练习模式。留空随机种子也可以开始。",
+  training: "每次选择当前事件的一项成长。学习时还要锁定一个技能。",
+  skill_draft: "每轮从两张技能里选一张。三轮选完后，把三张技能洗入你的牌组，再抽起手牌。",
+  cover: "点手牌盖出候选。可以先准备几种跑法，轮到自己再选真正执行的牌。",
+  plan: "先选执行牌，再安排换线、根性和技能。预览会计算存耐回复、并道费用和骰数，承诺后才掷骰。",
+  cleanup: "查看你刚才的骰子和落位。若有删牌凭证，可以在这时兑现，之后再让后手电脑行动。",
+  discard: "自由点选要弃的手牌。确认后从自己的牌库补到八张。",
+  round_end: "检查全员的落位、场地结算和比赛记录，再进入下一轮。",
+  finished: "第十八轮的行动和场地都已结算。马鼻最靠前者获胜，并排记并列。",
+};
+const colours = [
+  "#1761a8", "#a54828", "#74418e", "#246b50", "#9e3257", "#645234", "#385f76",
+  "#567026", "#4b469a", "#925716", "#795048", "#006b71", "#4e5632",
+];
+const curveBandShades = ["#edf4ef", "#eff2e9", "#f0f0e7", "#f2eee4", "#f4ece2", "#f6e9df"];
+const tacticShapes = {
+  escape: ["polygon", { points: "6,1 11,10 1,10" }],
+  front: ["rect", { x: 1.5, y: 1.5, width: 9, height: 9 }],
+  stalk: ["polygon", { points: "6,0.5 11.5,6 6,11.5 0.5,6" }],
+  close: ["circle", { cx: 6, cy: 6, r: 4.75 }],
+};
+const kindNames = {
+  speed: "速度", lane: "换线", move: "换线", switch: "换线", lane_change: "换线",
+  rest: "存耐", recovery: "存耐", retreat: "存耐", recover: "存耐",
+  tolerance: "耐受", shield: "耐受", buffer: "耐受",
+  skill: "技能", speed_card: "速度", stamina: "存耐",
+};
+const defaultMeeting = {
+  course_name: "荃湾竞马场", race_name: "荃湾春季锦标", surface: "草地", distance_m: 1800,
+  direction_label: "左周（逆时针）", season: "春", weather: "晴", going: "稍重",
+  track_note: "雨后放晴，部分内栏仍湿软",
+};
+let state = null;
+let draft = newDraft();
+let decisionKey = "";
+let inFlight = false;
+let downloadingLog = false;
+let setupVisible = false;
+let preview = null;
+let previewTimer = null;
+let previewController = null;
+let previewIsCurrent = false;
+let previewEpoch = 0;
+
+function newDraft() {
+  return {
+    picks: new Set(), moves: new Map(), moveOrder: [], targets: {},
+    rootSource: "", rootMode: "follow", root: 0, save: false, distance: "", openingShift: 0,
+    trainingChoice: null, trainingSkill: "", skillDraftChoice: "",
+  };
+}
+
+function notice(message = "", ok = false) {
+  const out = byId("feedback");
+  out.textContent = message;
+  out.hidden = !message;
+  out.classList.toggle("ok", ok);
+}
+
+function button(label, handler, className, disabled = false) {
+  const elem = make("button", label, className);
+  elem.type = "button";
+  elem.disabled = disabled;
+  elem.addEventListener("click", handler);
+  return elem;
+}
+
+function selector(options, selected, label, onChange) {
+  const elem = make("select");
+  elem.setAttribute("aria-label", label);
+  for (const option of options) {
+    const entry = make("option", option.label);
+    entry.value = String(option.value);
+    entry.disabled = Boolean(option.disabled);
+    elem.append(entry);
+  }
+  elem.value = String(selected ?? "");
+  elem.addEventListener("change", () => onChange(elem.value));
+  return elem;
+}
+
+function field(label, child) {
+  const wrapper = make("label", label);
+  wrapper.append(child);
+  return wrapper;
+}
+
+function setSelectValue(id, value) {
+  if (value !== undefined && value !== null && value !== "") byId(id).value = String(value);
+}
+
+async function api(payload, signal) {
+  const request = payload
+    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), signal }
+    : { signal };
+  const response = await fetch(payload ? "/api/action" : "/api/state", request);
+  const result = await response.json();
+  if (!response.ok && !result.error) throw new Error("比赛服务暂时没有返回结果。");
+  return result;
+}
+
+function download(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = make("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function exportOperationLog() {
+  if (!state?.recording?.available || downloadingLog) return;
+  const control = byId("export-log");
+  downloadingLog = true;
+  control.disabled = true;
+  try {
+    const response = await fetch("/api/log");
+    if (!response.ok) throw new Error();
+    const filename = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1];
+    download(await response.blob(), filename || state?.recording?.file || "操作日志.jsonl");
+    notice("操作日志已导出。", true);
+  } catch {
+    notice("暂时无法导出操作日志，可以继续比赛。");
+  } finally {
+    downloadingLog = false;
+    control.disabled = !state?.recording?.available;
+  }
+}
+
+function haltPreview() {
+  clearTimeout(previewTimer);
+  previewController?.abort();
+  previewEpoch += 1;
+}
+
+function adopt(next, reset = false) {
+  const nextKey = [next.phase, next.round, next.current_actor, next.training?.event?.id, next.training?.step, next.skill_draft?.step].join("|");
+  if (reset || nextKey !== decisionKey) {
+    draft = newDraft();
+    preview = null;
+  }
+  const eligible = next.phase === "plan" ? list(next.covered) : list(next.hand);
+  const eligibleIds = new Set(eligible.map(cardUid));
+  draft.picks = new Set([...draft.picks].filter((id) => eligibleIds.has(id)));
+  decisionKey = nextKey;
+  state = next;
+  draw();
+}
+
+async function dispatch(action, fields = {}) {
+  if (inFlight) return;
+  inFlight = true;
+  updateSkillDraftControls();
+  haltPreview();
+  notice();
+  try {
+    const response = await api({ action, ...fields });
+    if (response.state) adopt(response.state, ["new_game", "load", "undo"].includes(action) && !response.error);
+    if (response.error) notice(asText(response.error));
+    if (!response.error && action === "save" && response.snapshot !== undefined) {
+      const blob = new Blob([JSON.stringify(response.snapshot, null, 2)], { type: "application/json" });
+      const raceName = state?.meeting?.race_name || defaultMeeting.race_name;
+      download(blob, raceName + "-第" + (state?.round || 0) + "轮.json");
+      notice("存档已导出。", true);
+    }
+    if (!response.error && action === "load") notice("已载入存档。", true);
+    if (!response.error && action === "new_game") {
+      setupVisible = false;
+      updateSetup();
+    }
+  } catch (error) {
+    notice("未能完成操作：" + asText(error));
+  } finally {
+    inFlight = false;
+    updateSkillDraftControls();
+    if (state?.phase === "plan") schedulePreview();
+  }
+}
+
+function draw() {
+  const meeting = { ...defaultMeeting, ...state?.meeting };
+  const facts = [meeting.surface + " " + meeting.distance_m + " 米", meeting.direction_label, meeting.season, meeting.weather, meeting.going].filter(Boolean).join(" · ");
+  byId("course-name").textContent = meeting.course_name;
+  document.title = meeting.course_name + " · 单人试玩";
+  byId("setup-meeting").textContent = meeting.race_name + " · " + facts;
+  byId("meeting-name").textContent = meeting.race_name;
+  byId("meeting-details").textContent = " · " + facts;
+  const note = byId("meeting-note");
+  note.textContent = meeting.track_note || "";
+  note.hidden = !note.textContent;
+  drawStage();
+  updateSetup();
+  const active = Boolean(state && !["setup", "skill_draft"].includes(state.phase) && list(state.horses).length);
+  byId("race-panel").hidden = !active;
+  byId("race-details").hidden = !active;
+  byId("undo").disabled = !state?.history_available;
+  byId("export-save").disabled = !state?.can_save;
+  byId("export-log").disabled = !state?.recording?.available || downloadingLog;
+  if (active) {
+    drawRace(meeting);
+    drawLog();
+  }
+  drawDecision();
+  drawVouchers();
+  drawDraftedSkills();
+}
+
+function drawStage() {
+  const phase = state?.phase;
+  byId("phase-steps").replaceChildren(...steps.map(([id, label]) => {
+    const elem = make("li", label);
+    if (phase === id) elem.setAttribute("aria-current", "step");
+    return elem;
+  }));
+  const label = steps.find(([id]) => id === phase)?.[1];
+  const progress = state?.round > 0 && !["setup", "training", "skill_draft"].includes(phase) ? "第 " + state.round + "／18 轮 · " : "";
+  byId("phase-heading").textContent = label ? progress + label : "正在读取比赛";
+  byId("phase-guide").textContent = guides[phase] || "";
+}
+
+function updateSetup() {
+  const panel = byId("setup-panel");
+  panel.hidden = state?.phase !== "setup" && !setupVisible;
+  const select = byId("role-choice");
+  const oldRole = select.value;
+  const options = list(state?.roles).map((role) => {
+    const option = make("option", role.name + (role.en ? " · " + role.en : ""));
+    option.value = role.id;
+    return option;
+  });
+  select.replaceChildren(...options);
+  if (options.some((item) => item.value === oldRole)) select.value = oldRole;
+  if (state?.npc_mode) setSelectValue("initial-npc-mode", state.npc_mode);
+  const count = byId("npc-count");
+  count.max = String(state?.max_npc_count ?? 12);
+  if (state && !count.dataset.initialized) {
+    count.value = String(state.default_npc_count ?? 11);
+    count.dataset.initialized = "true";
+  }
+  updateFieldCount();
+  drawRoleDescription();
+}
+
+function updateFieldCount() {
+  const count = byId("npc-count");
+  const requested = count.valueAsNumber;
+  const valid = Number.isInteger(requested) && requested >= 1 && requested <= Number(count.max);
+  const hint = "全场超过 12 匹时，后排出闸。";
+  byId("starting-field-note").textContent = valid ? "本场共 " + (requested + 1) + " 匹马。" + hint : hint;
+  const racing = list(state?.horses);
+  const npcCount = racing.length ? racing.filter((horse) => horseId(horse) !== humanId()).length : valid ? requested : state?.default_npc_count ?? 11;
+  byId("race-subheading").textContent = "单人试玩 · 你指挥 1 匹，电脑指挥 " + npcCount + " 匹";
+}
+
+function drawRoleDescription() {
+  const role = list(state?.roles).find((item) => String(item.id) === byId("role-choice").value);
+  const unique = role?.unique && skillInfo(role.unique);
+  const details = [role?.description];
+  if (unique) details.push("固有凭证 · " + cardName(unique) + "。兑换后随机洗入抽牌堆。");
+  byId("role-description").textContent = details.filter(Boolean).join(" ");
+}
+
+function drawCourse(meeting) {
+  const out = byId("course");
+  const currentRound = number(state.round);
+  const roundLabel = currentRound ? "第 " + currentRound + " 轮 · " + (state.track?.segment || "") : "起终线";
+  const diagram = svg("svg", {
+    viewBox: "0 0 255 109",
+    role: "img",
+    "aria-label": meeting.race_name + "，" + meeting.direction_label + "赛程。" + roundLabel,
+  });
+  const radius = 26;
+  const centerY = 55;
+  const left = 45;
+  const right = left + 2 * Math.PI * radius;
+  const top = centerY - radius;
+  const bottom = centerY + radius;
+  const finish = left + (right - left) * 4 / 6;
+  const straight = (from, to, y) => (part) => [from + (to - from) * part, y];
+  const bend = (centerX, from) => (part) => {
+    const angle = from - Math.PI * part;
+    return [centerX + radius * Math.cos(angle), centerY + radius * Math.sin(angle)];
+  };
+  const sections = [
+    { count: 2, point: straight(finish, right, bottom) },
+    { count: 3, point: bend(right, Math.PI / 2), arc: true },
+    { count: 6, point: straight(right, left, top) },
+    { count: 3, point: bend(left, -Math.PI / 2), arc: true },
+    { count: 4, point: straight(left, finish, bottom) },
+  ];
+  const svgPoint = (point) => point.map((value) => value.toFixed(2)).join(" ");
+  const ticks = [];
+  let round = 0;
+  let marker = [finish, bottom];
+  for (const section of sections) {
+    for (let step = 0; step < section.count; step += 1) {
+      round += 1;
+      const start = section.point(step / section.count);
+      const end = section.point((step + 1) / section.count);
+      const current = round === currentRound;
+      const drawing = section.arc ? "A " + radius + " " + radius + " 0 0 0 " : "L ";
+      const segment = svg("path", {
+        d: "M " + svgPoint(start) + " " + drawing + svgPoint(end),
+        "data-course-round": round,
+        fill: "none",
+        stroke: current ? "#0b5952" : round < currentRound ? "#86aca0" : "#c4d1cc",
+        "stroke-width": current ? 8 : 6,
+        "stroke-linecap": "round",
+      });
+      const trackInfo = list(state.track_all)[round - 1];
+      segment.append(svg("title", {}, "第 " + round + " 轮" + (trackInfo?.segment ? " · " + trackInfo.segment : "")));
+      diagram.append(segment);
+      if (current && state.phase !== "finished") marker = section.point((step + .5) / section.count);
+      if (round < 18) ticks.push(svg("circle", { cx: end[0], cy: end[1], r: 1.35, fill: "#fff" }));
+    }
+  }
+  diagram.append(...ticks);
+  diagram.append(
+    svg("path", {
+      d: "M151 42H108 M114 37L107 42L114 47 M108 68H151 M145 63L152 68L145 73",
+      fill: "none", stroke: "#416966", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round",
+    }),
+    svg("line", { x1: finish, x2: finish, y1: bottom - 8, y2: bottom + 9, stroke: "#182f32", "stroke-width": 1.8 }),
+    svg("circle", { "data-course-marker": currentRound, cx: marker[0], cy: marker[1], r: 4.6, fill: "#0b5952", stroke: "#fff", "stroke-width": 2 }),
+    svg("text", { x: 128, y: 60, "text-anchor": "middle", "font-size": 15, fill: "#294b49" }, currentRound + " / 18"),
+    svg("text", { x: left, y: 105, "font-size": 14, fill: "#294b49" }, "逆时针"),
+    svg("text", { x: finish, y: 105, "text-anchor": "middle", "font-size": 14, fill: "#294b49" }, "起终线"),
+  );
+  out.replaceChildren(diagram);
+}
+
+function routePoint(entry) {
+  if (Array.isArray(entry) && entry.length === 2) return { x: number(entry[0], NaN), lane: number(entry[1], NaN) };
+  const point = entry?.end || entry?.to || entry;
+  if (Array.isArray(point)) return routePoint(point);
+  return { x: number(point?.x ?? point?.nose, NaN), lane: number(point?.lane, NaN) };
+}
+
+function previewPoints(result, person) {
+  const endpoint = routePoint(result.end);
+  if (!person || !Number.isFinite(endpoint.x) || !Number.isFinite(endpoint.lane)) return [];
+  let x = person.x;
+  let lane = person.lane;
+  const points = [{ x, lane }];
+  if (result.retreat) {
+    x -= result.retreat;
+    points.push({ x, lane });
+  }
+  for (const action of list(result.route)) {
+    if (action.kind === "lane") lane += action.direction * action.steps;
+    else if (action.kind === "forward") x += result.predicted_forward ?? action.amount;
+    else {
+      const point = routePoint(action);
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.lane)) continue;
+      ({ x, lane } = point);
+    }
+    points.push({ x, lane });
+  }
+  points.push(endpoint);
+  return points.filter((point, index) => index === 0 || point.x !== points[index - 1].x || point.lane !== points[index - 1].lane);
+}
+
+function tacticSymbol(style) {
+  if (!Object.hasOwn(tacticShapes, style)) return null;
+  const [tag, attributes] = tacticShapes[style];
+  return svg(tag, { ...attributes, "data-tactic-shape": style, "aria-hidden": "true" });
+}
+
+function tacticIcon(style) {
+  const symbol = tacticSymbol(style);
+  if (!symbol) return null;
+  const icon = svg("svg", { class: "tactic-icon", viewBox: "0 0 12 12", fill: "currentColor", "aria-hidden": "true" });
+  icon.append(symbol);
+  return icon;
+}
+
+function drawTacticLegend() {
+  const legend = byId("tactic-legend");
+  legend.hidden = !list(state.horses).some(horseTactic);
+  if (legend.hidden) return;
+  const items = [];
+  for (const style of Object.keys(tacticShapes)) {
+    const tactic = state.pacer_tactics[style];
+    if (!tactic?.label) continue;
+    const item = make("li");
+    item.append(tacticIcon(style), make("span", tactic.label));
+    if (tactic.description) item.title = tactic.description;
+    items.push(item);
+  }
+  byId("tactic-legend-list").replaceChildren(...items);
+}
+
+function drawBoard() {
+  const horses = list(state?.horses).filter((horse) => Number.isFinite(number(horse.x, NaN)));
+  if (!horses.length) {
+    byId("board").replaceChildren();
+    return;
+  }
+  const predicted = state.phase === "plan" && previewIsCurrent && preview?.valid;
+  const route = predicted ? previewPoints(preview, myHorse()) : [];
+  const xs = horses.map((horse) => number(horse.x)).concat(route.map((point) => point.x));
+  let from = Math.floor(Math.min(...xs)) - 4;
+  let to = Math.ceil(Math.max(...xs)) + 5;
+  const missing = Math.max(0, 28 - (to - from + 1));
+  from -= Math.floor(missing / 2);
+  to += Math.ceil(missing / 2);
+  const cols = to - from + 1;
+  const width = 1040;
+  const left = 35;
+  const yStart = 35;
+  const laneHeight = 27;
+  const stride = (width - left - 12) / cols;
+  const xAt = (value) => left + (value - from + .5) * stride;
+  const yAt = (value) => yStart + (value - .5) * laneHeight;
+  const board = svg("svg", { viewBox: "0 0 " + width + " 369", role: "img", "aria-label": "十二道跟拍棋盘，往右前进" });
+  const mud = new Set(list(state.track?.mud).map(Number));
+  const curve = number(state.track?.curve);
+  const bandByLane = new Map(list(state.curve_bands).flatMap((band) => list(band.lanes).map((lane) => [lane, band.band])));
+  for (let lane = 1; lane <= 12; lane += 1) {
+    const bandShade = curve ? curveBandShades[bandByLane.get(lane) - 1] : undefined;
+    const fill = mud.has(lane) ? "#e6dbc8" : bandShade || (lane % 2 ? "#e8f2ed" : "#f4f8f5");
+    board.append(svg("rect", { x: left, y: yStart + (lane - 1) * laneHeight, width: width - left - 12, height: laneHeight, fill, stroke: "#aabdb3", "stroke-width": .7 }));
+    board.append(svg("text", { x: 27, y: yAt(lane) + 4, "text-anchor": "end", "font-size": 12, fill: "#355450" }, lane));
+  }
+  if (curve && bandByLane.size) {
+    for (let lane = 2; lane < 12; lane += 2) {
+      const y = yStart + lane * laneHeight;
+      board.append(svg("line", { x1: left, x2: width - 12, y1: y, y2: y, stroke: "#83968c", "stroke-width": 1.5 }));
+    }
+  }
+  const interval = cols > 60 ? 5 : cols > 38 ? 2 : 1;
+  const firstTick = Math.ceil(from / interval) * interval;
+  for (let position = firstTick; position <= to; position += interval) {
+    const x = left + (position - from) * stride;
+    const marked = interval === 5 || position % 4 === 0;
+    board.append(svg("line", { x1: x, x2: x, y1: yStart, y2: yStart + 12 * laneHeight, stroke: marked ? "#9fb2aa" : "#cbd7cf", "stroke-width": marked ? 1 : .6 }));
+    if (marked) board.append(svg("text", { x: xAt(position), y: 29, "text-anchor": "middle", "font-size": 11, fill: "#4b625c" }, position));
+  }
+  board.append(svg("text", { x: width - 14, y: 13, "text-anchor": "end", "font-size": 13, fill: "#254941" }, "前进方向 →"));
+  if (route.length > 1) {
+    board.append(svg("polyline", {
+      points: route.map((step) => xAt(step.x) + "," + yAt(step.lane)).join(" "),
+      fill: "none", stroke: colours[0], "stroke-width": 2.5, "stroke-dasharray": "6 4",
+    }));
+    const end = route.at(-1);
+    board.append(svg("circle", { cx: xAt(end.x), cy: yAt(end.lane), r: 6, fill: "#fff", stroke: colours[0], "stroke-width": 2 }));
+  }
+  for (const [index, horse] of horses.entries()) {
+    const nose = xAt(horse.x);
+    const lane = yAt(horse.lane);
+    const start = nose - stride * 1.43;
+    const right = nose + stride * .44;
+    const point = Math.min(9, stride * .58);
+    const colour = colourFor(horse, index);
+    const badge = horseBadge(horse, index);
+    const token = svg("g", { "data-horse-id": horseId(horse) });
+    const tactic = horseTactic(horse);
+    const style = tactic?.label ? "战术 " + tactic.label : horse.pacer ? "通用陪跑" : "";
+    const location = "第 " + horse.lane + " 道，马鼻第 " + horse.x + " 格";
+    token.append(svg("title", {}, [horseName(horse), style, location, tactic?.description].filter(Boolean).join(" · ")));
+    token.append(svg("polygon", {
+      points: [start + "," + (lane - 9), (right - point) + "," + (lane - 9), right + "," + lane,
+        (right - point) + "," + (lane + 9), start + "," + (lane + 9)].join(" "),
+      fill: colour,
+      stroke: horseId(horse) === activeHorseId() ? "#182528" : "#fff",
+      "stroke-width": horseId(horse) === activeHorseId() ? 2 : 1,
+    }));
+    const glyph = tactic ? tacticSymbol(horse.style) : null;
+    const bodyEnd = right - point;
+    const bodyCenter = (start + bodyEnd) / 2;
+    const bodyWidth = bodyEnd - start;
+    const labelWidth = badge.length > 1 ? 16 : 12;
+    const sideBySide = glyph && bodyWidth >= labelWidth + 22;
+    if (glyph) {
+      const iconX = sideBySide ? start + 9 : bodyCenter;
+      const iconY = sideBySide ? lane : lane - 11;
+      glyph.setAttribute("transform", "translate(" + (iconX - 6) + " " + (iconY - 6) + ")");
+      glyph.setAttribute("class", "board-tactic-symbol");
+      token.append(glyph);
+    }
+    token.append(svg("text", {
+      x: bodyCenter + (sideBySide ? 8 : 0), y: lane + (glyph && !sideBySide ? 8 : 4),
+      class: "board-horse-number", "font-size": 12, "font-weight": 700, "text-anchor": "middle",
+      fill: "#fff", stroke: bodyWidth >= labelWidth + 4 ? "none" : colour,
+      "stroke-width": 2.4, "stroke-linejoin": "round", "paint-order": "stroke",
+    }, badge));
+    board.append(token);
+  }
+  byId("board").replaceChildren(board);
+}
+
+function horseNumber(horse, fallback) {
+  const suffix = /^p(\d+)$/.exec(String(horseId(horse)));
+  return suffix ? Number(suffix[1]) : fallback;
+}
+
+function horseBadge(horse, index) {
+  return horseId(horse) === humanId() ? "你" : String(horseNumber(horse, index));
+}
+
+function colourFor(horse, index) {
+  return colours[horseNumber(horse, index) % colours.length];
+}
+
+function curveName(track) {
+  const direction = track.direction === "right" ? "右" : "左";
+  return ["直道", direction + "缓弯", direction + "急弯"][number(track.curve)] || "弯道";
+}
+
+function drawTrackTable() {
+  const table = make("table", undefined, "track-table");
+  const header = make("thead");
+  const labels = make("tr");
+  for (const label of ["轮次", "赛段", "弯道", "烂地马道"]) {
+    const th = make("th", label);
+    th.scope = "col";
+    labels.append(th);
+  }
+  header.append(labels);
+  const body = make("tbody");
+  for (const [index, entry] of list(state.track_all).entries()) {
+    const round = entry.round ?? index + 1;
+    const row = make("tr");
+    if (round === state.round) row.setAttribute("aria-current", "step");
+    row.append(make("td", round), make("td", entry.segment || "—"), make("td", curveName(entry)), make("td", list(entry.mud).join("、") || "—"));
+    body.append(row);
+  }
+  table.append(header, body);
+  byId("track-table").replaceChildren(table);
+}
+
+function drawRace(meeting) {
+  const track = state.track || {};
+  const rounds = list(state.track_all).length || 18;
+  const distance = meeting.distance_m;
+  const to = Math.round(state.round * distance / rounds);
+  const from = Math.max(0, Math.round((state.round - 1) * distance / rounds));
+  let raceDistance = "全程 " + distance + " 米 · 待出闸";
+  if (state.phase === "finished") raceDistance = "已完成 " + distance + " 米全程";
+  else if (state.round > 0) raceDistance = "本轮赛程 " + from + "–" + to + " / " + distance + " 米";
+  byId("race-distance").textContent = raceDistance;
+  const curve = curveName(track);
+  const mud = list(track.mud);
+  const curveLoss = track.curve && state.curve_hit_loss
+    ? "弯道骰每次命中退 " + state.curve_hit_loss + " 格，外侧各区沿用内侧骰再加掷"
+    : "";
+  const mudNote = mud.length ? "烂地在第 " + mud.join("、") + " 道" : "暂无烂地";
+  byId("race-caption").textContent = [track.segment, curve, curveLoss, mudNote].filter(Boolean).join(" · ");
+  const bands = byId("curve-bands");
+  const curveBands = track.curve ? list(state.curve_bands) : [];
+  bands.hidden = !curveBands.length;
+  bands.replaceChildren(...curveBands.map((band) => {
+    const lanes = [...band.lanes].sort((a, b) => a - b).join("–");
+    const item = make("li", lanes + " 道 · " + band.dice + " 骰");
+    item.style.backgroundColor = curveBandShades[band.band - 1];
+    return item;
+  }));
+  drawCourse(meeting);
+  drawBoard();
+  drawTacticLegend();
+  drawTrackTable();
+  drawHorseRoster();
+}
+
+function remainingResources(horse) {
+  const staminaMax = number(horse.stamina_max, 20);
+  const gutsMax = number(horse.guts_max, 8);
+  return {
+    staminaMax, gutsMax,
+    stamina: Math.max(0, staminaMax - number(horse.stamina)),
+    guts: Math.max(0, gutsMax - number(horse.guts)),
+  };
+}
+
+function horseDetail(horse, index) {
+  const tile = make("article", undefined, "horse-detail");
+  tile.style.setProperty("--horse-color", colourFor(horse, index));
+  const id = horseId(horse);
+  const label = id === humanId() ? "本人" : "电脑 " + horseNumber(horse, index);
+  const active = id === activeHorseId() ? (state.phase === "cleanup" ? " · 正在整理" : " · 正在行动") : "";
+  const tolerance = list(horse.tolerance).map((entry) => {
+    const capacity = entry.capacity ?? entry.cap ?? entry.slots;
+    return capacity === undefined ? asText(entry) : "耐受剩 " + Math.max(0, number(capacity) - number(entry.used ?? entry.hits ?? entry.filled)) + " 空位";
+  });
+  const statusList = Array.isArray(horse.statuses)
+    ? horse.statuses.map((entry) => entry.label || entry.name || (entry.kind ? skillLabel(entry.kind) : asText(entry)))
+    : Object.entries(horse.statuses || {}).filter(([, value]) => value).map(([name, value]) => asText(value) === "true" ? name : asText(value?.label || name));
+  tile.append(
+    make("h3", horseName(horse)),
+    make("p", label + active, active ? "active-label" : "muted"),
+    make("p", horse.lane + " 道 · 马鼻 " + horse.x + " 格"),
+  );
+  if (horse.pacer) {
+    const tactic = horseTactic(horse);
+    tile.append(make("p", tactic?.label ? "陪跑战术 · " + tactic.label : "通用陪跑"));
+    if (tactic?.description) tile.append(make("p", tactic.description, "muted"));
+    tile.append(make("p", "借势参照 " + number(horse.q) + " 格"));
+  } else {
+    const resources = remainingResources(horse);
+    tile.append(make("p", "剩余耐力 " + resources.stamina + "／" + resources.staminaMax + " · 剩余根性 " + resources.guts + "／" + resources.gutsMax));
+  }
+  const details = [
+    !horse.pacer && horse.covered_count !== undefined ? "已盖 " + horse.covered_count + " 张" : "",
+    state.round >= 1 && state.round <= 3 && number(horse.opening_shift_remaining) > 0
+      ? "起跑并道余 " + horse.opening_shift_remaining + " 道" : "",
+    ...(!horse.pacer ? tolerance : []),
+    horse.mud ? (horse.pacer ? "带有烂地影响" : "下次高速受烂地影响") : "", ...statusList,
+  ].filter(Boolean);
+  if (details.length) tile.append(make("p", details.join(" · "), "muted"));
+  return tile;
+}
+
+function drawHorseRoster() {
+  const out = byId("horse-summary");
+  const expanded = out.querySelector("details")?.open;
+  const featured = make("div", undefined, "featured-horses");
+  const roster = make("div", undefined, "npc-roster");
+  const grid = make("div", undefined, "npc-grid");
+  const details = make("details", undefined, "npc-details");
+  const detailsGrid = make("div", undefined, "npc-details-grid");
+  details.open = Boolean(expanded);
+  details.append(make("summary", "展开电脑马匹详情"), detailsGrid);
+  grid.setAttribute("role", "list");
+  grid.setAttribute("aria-label", "电脑马匹");
+  for (const [index, horse] of list(state.horses).entries()) {
+    const id = horseId(horse);
+    if (id === humanId() || id === activeHorseId()) featured.append(horseDetail(horse, index));
+    if (id === humanId()) continue;
+    const active = id === activeHorseId();
+    const item = make("div", undefined, active ? "horse-compact is-active" : "horse-compact");
+    item.setAttribute("role", "listitem");
+    item.style.setProperty("--horse-color", colourFor(horse, index));
+    if (active) item.setAttribute("aria-current", "true");
+    const name = horseName(horse);
+    const tactic = horseTactic(horse);
+    const resources = remainingResources(horse);
+    const stat = horse.pacer ? horse.lane + " 道 · " + horse.x + " 格" : "耐 " + resources.stamina + " · 根 " + resources.guts;
+    const detail = horse.pacer
+      ? (tactic?.label ? "战术 " + tactic.label : "通用陪跑") + "，第 " + horse.lane + " 道，马鼻第 " + horse.x + " 格"
+      : "剩余耐力 " + resources.stamina + "，剩余根性 " + resources.guts;
+    const fullText = name + "，" + detail;
+    item.title = fullText;
+    item.setAttribute("aria-label", "电脑 " + horseNumber(horse, index) + "，" + fullText);
+    item.append(
+      make("span", horseBadge(horse, index), "horse-badge"),
+      make("span", name, "horse-compact-name"),
+    );
+    if (horse.pacer) {
+      const style = make("span", tactic?.label || "通用", "horse-compact-tactic");
+      const icon = tactic ? tacticIcon(horse.style) : null;
+      if (icon) style.prepend(icon);
+      if (tactic?.description) style.title = tactic.description;
+      item.append(style);
+    }
+    item.append(make("span", stat, "horse-compact-stat"));
+    grid.append(item);
+    detailsGrid.append(horseDetail(horse, index));
+  }
+  roster.append(grid, details);
+  out.replaceChildren(featured, roster);
+}
+
+function drawLog() {
+  const elem = byId("race-log");
+  const messages = list(state.log).slice(-50).reverse();
+  elem.replaceChildren(...messages.map((entry) => {
+    const round = entry.round > 0 ? "第 " + entry.round + " 轮 · " : "";
+    return make("p", round + asText(entry));
+  }));
+  if (!messages.length) elem.append(make("p", "比赛开始后，这里会记录结算和摆过的练习局面。", "muted"));
+  setSelectValue("practice-npc-mode", state.npc_mode);
+  const sessionInfo = [];
+  if (state.seed !== undefined) sessionInfo.push("当前种子 " + state.seed);
+  if (state.balance_version) sessionInfo.push("版本 " + state.balance_version);
+  byId("session-seed").textContent = sessionInfo.join(" · ");
+  const recording = state.recording;
+  const recordingStatus = byId("recording-status");
+  recordingStatus.hidden = !recording;
+  recordingStatus.textContent = recording?.error
+    ? "暂时无法写入操作日志，可以继续比赛。"
+    : recording?.available
+      ? "操作日志自动保存（" + number(recording.events) + " 条）"
+      : "当前没有可导出的操作日志。";
+}
+
+function drawDecision() {
+  const parent = byId("decision-panel");
+  const out = byId("decisions");
+  const count = byId("decision-count");
+  parent.hidden = !state || state.phase === "setup";
+  count.textContent = "";
+  if (parent.hidden) return;
+  byId("decision-heading").textContent = steps.find(([phase]) => phase === state.phase)?.[1] || "当前操作";
+  out.replaceChildren();
+  if (state.phase === "training") {
+    drawTraining(out);
+  } else if (state.phase === "skill_draft") {
+    drawSkillDraft(out);
+  } else if (["cover", "plan", "discard"].includes(state.phase)) {
+    drawCardPhase(out);
+  } else if (state.phase === "cleanup") {
+    drawCleanup(out);
+  } else if (state.phase === "round_end") {
+    const result = typeof state.last_result === "string" ? state.last_result : state.last_result?.message;
+    if (result) out.append(make("p", result));
+    out.append(make("p", "电脑动作和场地记录都可在下方查看。", "muted"));
+    const actions = make("div", undefined, "form-actions");
+    actions.append(button("进入下一轮", () => dispatch("next"), "primary"));
+    out.append(actions);
+  } else if (state.phase === "finished") {
+    drawFinish(out);
+  }
+}
+
+function drawTraining(out) {
+  const training = state.training || {};
+  const event = training.event;
+  if (!event) {
+    out.append(make("p", "暂无待选事件。"));
+    return;
+  }
+  out.append(make("h3", event.name || event.id));
+  byId("decision-count").textContent = "养成 " + (training.step ?? 1) + "／" + (training.total ?? 4);
+  const choices = make("div", undefined, "choice-list");
+  for (const [index, option] of list(event.options).entries()) {
+    if (!option) continue;
+    const row = make("div", undefined, "training-choice-row");
+    const item = button(asText(option.label || option.name || option), () => {
+      draft.trainingChoice = index;
+      draft.trainingSkill = "";
+      drawDecision();
+    }, "choice-button");
+    item.setAttribute("aria-pressed", String(draft.trainingChoice === index));
+    const detail = option.description || option.text;
+    if (detail && asText(detail) !== item.textContent) item.append(make("span", asText(detail), "choice-details"));
+    row.append(item);
+    const skills = list(option.skills);
+    if (skills.length) {
+      const help = button("技能效果", () => showTrainingSkills(skills, index), "skill-help");
+      help.setAttribute("aria-haspopup", "dialog");
+      help.setAttribute("aria-controls", "training-skill-preview");
+      help.setAttribute("aria-label", "查看选项 " + (index + 1) + " 的技能效果");
+      row.append(help);
+    }
+    choices.append(row);
+  }
+  out.append(choices);
+  const selected = list(event.options)[draft.trainingChoice];
+  const skills = list(selected?.skills);
+  const actions = make("div", undefined, "form-actions");
+  const confirm = button("锁定这一项", () => {
+    const fields = { choice: draft.trainingChoice };
+    if (skills.length) fields.skill_id = draft.trainingSkill || (skills.length === 1 ? cardId(skills[0]) || skills[0] : "");
+    dispatch("train", fields);
+  }, "primary", !selected || (skills.length > 1 && !draft.trainingSkill));
+  if (skills.length) {
+    const presets = [{ value: "", label: "选择具体技能" }];
+    presets.push(...skills.map((skill) => {
+      const id = typeof skill === "string" ? skill : cardId(skill);
+      return { value: id, label: typeof skill === "string" ? skillLabel(id) + " · " + id : cardName(skill) };
+    }));
+    const choice = draft.trainingSkill || (skills.length === 1 ? presets[1].value : "");
+    const description = make("p", "", "choice-details");
+    description.setAttribute("aria-live", "polite");
+    const updateDescription = (value) => {
+      const skill = skillInfo(value);
+      description.textContent = skill ? describeCard(skill) : "";
+    };
+    actions.append(field("要学习的技能", selector(presets, choice, "要学习的技能", (value) => {
+      draft.trainingSkill = value;
+      confirm.disabled = !value;
+      updateDescription(value);
+    })));
+    updateDescription(choice);
+    out.append(description);
+  }
+  actions.append(confirm);
+  out.append(actions);
+}
+
+function draftedSkillList(cards) {
+  const ordered = make("ol", undefined, "drafted-skill-list");
+  for (const card of cards) {
+    const item = make("li");
+    item.append(make("strong", cardName(card)), make("p", describeCard(card), "choice-details"));
+    ordered.append(item);
+  }
+  return ordered;
+}
+
+function updateSkillDraftControls() {
+  if (state?.phase !== "skill_draft") return;
+  for (const card of byId("skill-draft-choices")?.querySelectorAll("button") || []) {
+    card.disabled = inFlight;
+  }
+  const confirm = byId("draft-skill-confirm");
+  if (confirm) confirm.disabled = inFlight || !draft.skillDraftChoice;
+}
+
+function drawSkillDraft(out) {
+  const skillDraft = state.skill_draft || {};
+  const choices = list(skillDraft.choices);
+  const selected = list(skillDraft.selected);
+  const step = skillDraft.step;
+  if (!choices.some((card) => cardId(card) === draft.skillDraftChoice)) draft.skillDraftChoice = "";
+  byId("decision-count").textContent = "第 " + (step ?? 1) + "／" + (skillDraft.total ?? 3) + " 轮 · 二选一";
+  const pool = skillDraft.pool_label || "黄技与蓝技";
+  const size = skillDraft.pool_size ? "，共 " + skillDraft.pool_size + " 种" : "";
+  out.append(make("p", "技能池为" + pool + size + "。", "muted"));
+
+  const cards = make("div", undefined, "card-list skill-draft-choices");
+  cards.id = "skill-draft-choices";
+  cards.setAttribute("role", "group");
+  cards.setAttribute("aria-label", "本轮候选技能");
+  const updatePressed = () => {
+    for (const choice of cards.children) {
+      choice.setAttribute("aria-pressed", String(choice.dataset.skillId === draft.skillDraftChoice));
+    }
+    updateSkillDraftControls();
+  };
+  for (const card of choices) {
+    const id = cardId(card);
+    const option = button(undefined, () => {
+      if (inFlight) return;
+      draft.skillDraftChoice = id;
+      updatePressed();
+    }, "card");
+    option.dataset.skillId = id;
+    appendCardFace(option, card);
+    cards.append(option);
+  }
+  out.append(cards);
+
+  const actions = make("div", undefined, "form-actions");
+  const confirm = button("确认选择", () => {
+    if (inFlight || state.phase !== "skill_draft" || state.skill_draft?.step !== step) return;
+    if (choices.some((card) => cardId(card) === draft.skillDraftChoice)) {
+      dispatch("draft_skill", { skill_id: draft.skillDraftChoice, step });
+    }
+  }, "primary");
+  confirm.id = "draft-skill-confirm";
+  actions.append(confirm);
+  out.append(actions, make("h3", "已选技能（" + selected.length + " 张）", "drafted-skill-heading"));
+  if (selected.length) out.append(draftedSkillList(selected));
+  updatePressed();
+}
+
+function drawDraftedSkills() {
+  const panel = byId("drafted-skills-panel");
+  const cards = list(state?.skill_draft?.selected);
+  const show = cards.length > 0 && !["setup", "training", "skill_draft"].includes(state?.phase);
+  panel.hidden = !show;
+  const out = byId("drafted-skills");
+  out.replaceChildren();
+  if (show) out.append(draftedSkillList(cards));
+}
+
+function skillInfo(id) {
+  const catalog = state.skill_catalog || state.training?.skill_catalog || state.cards || {};
+  return Array.isArray(catalog) ? catalog.find((card) => cardId(card) === id) : catalog[id];
+}
+
+function showTrainingSkills(skills, index) {
+  byId("training-skill-heading").textContent = "选项 " + (index + 1) + " 的技能效果";
+  byId("training-skill-list").replaceChildren(...skills.map((skill) => {
+    const id = typeof skill === "string" ? skill : cardId(skill);
+    const data = skillInfo(id) || (typeof skill === "object" ? skill : null);
+    const item = make("li");
+    const heading = make("h3", data ? cardName(data) : skillLabel(id));
+    heading.append(make("span", id, "training-skill-id"));
+    item.append(heading, make("p", data ? describeCard(data) : "暂未提供技能说明。"));
+    return item;
+  }));
+  byId("training-skill-preview").showModal();
+}
+
+const skillNames = {
+  Y01: "合拍加速", Y02: "集中强化", Y03: "自由步幅", Y04: "横向伸展", Y05: "动作连携",
+  Y06: "借势加力", Y07: "再见一步", Y08: "头部争先", Y09: "并肩较量", Y10: "外区发力",
+  B01: "化险为夷", B02: "摆脱烂地", B03: "忙中有序", B04: "整理下轮",
+  R01: "近线施压", R02: "扰乱节奏", R03: "切断借势",
+};
+
+function skillLabel(id) {
+  return state?.cards?.[id]?.name || skillNames[id] || id;
+}
+
+function describeCard(card) {
+  if (card?.description) return asText(card.description);
+  const dice = " · " + number(card?.dice) + " 额外骰";
+  if (card?.speed) return "前进 " + card.speed + " 格" + dice;
+  if (card?.lane) return "至多换 " + card.lane + " 道" + dice;
+  if (card?.retreat) return "后退 " + card.retreat + " 格，回复 " + card.heal + dice;
+  if (card?.capacity) return "备用容量 " + card.capacity;
+  return cardKind(card) === "skill" ? skillLabel(cardId(card)) : "";
+}
+
+function appendCardFace(elem, card) {
+  const colourLabel = { yellow: "黄技", blue: "蓝技", red: "红技" }[card.color];
+  const kindLabel = colourLabel || kindNames[cardKind(card)] || cardKind(card) || "卡牌";
+  elem.append(
+    make("span", cardId(card) + " · " + kindLabel, "card-kind"),
+    make("strong", cardName(card)),
+    make("span", describeCard(card), "card-effect"),
+  );
+}
+
+function cardPicker(card, onToggle) {
+  const elem = button(undefined, () => {
+    onToggle(cardUid(card));
+    elem.setAttribute("aria-pressed", String(draft.picks.has(cardUid(card))));
+  }, "card");
+  elem.setAttribute("aria-pressed", String(draft.picks.has(cardUid(card))));
+  appendCardFace(elem, card);
+  if (state.phase === "plan" && cardKind(card) === "recover" && number(card.heal_other_card_decay) > 0) {
+    const recovery = make("span", "", "card-recovery");
+    recovery.dataset.recoverUid = cardUid(card);
+    elem.append(recovery);
+  }
+  return elem;
+}
+
+function drawRecoveryValues() {
+  const selected = new Set(selectedCards().map(cardUid));
+  const cards = new Map(list(state?.covered).map((card) => [cardUid(card), card]));
+  for (const line of document.querySelectorAll("[data-recover-uid]")) {
+    const card = cards.get(line.dataset.recoverUid);
+    if (!card) continue;
+    const uid = cardUid(card);
+    const isSelected = selected.has(uid);
+    const otherCards = selected.size - Number(isSelected);
+    const resolved = previewIsCurrent && isSelected ? preview?.recover_heals?.[uid] : undefined;
+    const recovery = resolved ?? Math.max(0, number(card.heal) - otherCards * number(card.heal_other_card_decay));
+    const label = isSelected ? "本轮可回 " : "若选此牌可回 ";
+    line.textContent = label + recovery + " 点" + (recovery === 0 ? "，仍退 " + card.retreat + " 格" : "");
+  }
+}
+
+function drawCardPhase(out) {
+  const phase = state.phase;
+  const isPlan = phase === "plan";
+  const cards = isPlan ? list(state.covered) : list(state.hand);
+  const cardList = make("div", undefined, "card-list");
+  const updateCount = () => {
+    byId("decision-count").textContent = "已选 " + draft.picks.size + "／" + cards.length + " 张";
+  };
+  for (const card of cards) {
+    cardList.append(cardPicker(card, (id) => {
+      if (draft.picks.has(id)) draft.picks.delete(id);
+      else draft.picks.add(id);
+      updateCount();
+      if (isPlan) {
+        drawPlanFields();
+        schedulePreview();
+      }
+    }));
+  }
+  if (!cards.length) cardList.append(make("p", isPlan ? "这轮没有盖牌。仍可查看凭证，并确认零张牌的计划。" : "当前手中没有牌。", "muted"));
+  out.append(cardList);
+  updateCount();
+  const actions = make("div", undefined, "form-actions");
+  if (isPlan) {
+    const panels = make("div", undefined, "plan-grid");
+    const planFields = make("div", undefined, "plan-fields");
+    planFields.id = "plan-fields";
+    const previewBox = make("div", undefined, "preview");
+    previewBox.id = "plan-preview";
+    previewBox.setAttribute("aria-live", "polite");
+    panels.append(planFields, previewBox);
+    out.append(panels);
+    const commit = button("承诺并结算", () => {
+      if (previewIsCurrent && preview?.valid) dispatch("commit", { plan: makePlan() });
+    }, "primary", !(previewIsCurrent && preview?.valid));
+    commit.id = "commit-plan";
+    actions.append(commit);
+    drawPlanFields();
+    drawPreview();
+    schedulePreview();
+  } else if (phase === "cover") {
+    actions.append(button("盖好这些牌", () => dispatch("cover", { cards: [...draft.picks] }), "primary"));
+  } else {
+    actions.append(button("弃掉选中牌并补牌", () => dispatch("discard", { cards: [...draft.picks] }), "primary"));
+  }
+  out.append(actions);
+}
+
+function selectedCards() {
+  return list(state?.covered).filter((card) => draft.picks.has(cardUid(card)));
+}
+
+function skillLaneOptions(id, selected) {
+  const turn = state?.track;
+  const inward = turn?.curve ? (turn.direction === "left" ? -1 : 1) : 0;
+  return selected.filter((card) => {
+    if (cardKind(card) !== "lane") return false;
+    const move = draft.moves.get(cardUid(card));
+    if (id === "B09") return move?.when === "after";
+    if (id === "Y20") return inward !== 0 && move?.direction === inward;
+    return true;
+  });
+}
+
+function skillCardOptions(id, selected) {
+  if (id === "B04") return list(state.player?.discard).filter((card) => cardKind(card) !== "skill");
+  if (id === "B11") return selected.filter((card) => ["speed", "lane", "recover"].includes(cardKind(card)));
+  if (["Y04", "Y20", "B09"].includes(id)) return skillLaneOptions(id, selected);
+  const speeds = selected.filter((card) => cardKind(card) === "speed");
+  if (id === "Y12") {
+    const minimum = Math.min(...speeds.map((card) => number(card.speed)));
+    return speeds.length < 2 ? [] : speeds.filter((card) => number(card.speed) === minimum);
+  }
+  return speeds;
+}
+
+function canTrimSpeed(selected) {
+  const speeds = selected.filter((card) => cardKind(card) === "speed");
+  return speeds.length === 1 && number(speeds[0].speed) >= 4;
+}
+
+function laneLimitFor(card, selected) {
+  const uid = cardUid(card);
+  const doubled = selected.some((skill) => {
+    if (cardId(skill) !== "Y20") return false;
+    const options = skillLaneOptions("Y20", selected);
+    const preferred = draft.targets[cardUid(skill)]?.card_uid;
+    const target = options.find((entry) => cardUid(entry) === preferred)
+      || options.reduce((best, entry) => !best || number(entry.dice) > number(best.dice) ? entry : best, null);
+    return cardUid(target) === uid;
+  });
+  const bonus = selected.filter((entry) => ["Y04", "U-SIDE"].includes(cardId(entry))).length;
+  return number(card.lane, 1) * (doubled ? 2 : 1) + bonus;
+}
+
+function drawPlanFields() {
+  const out = byId("plan-fields");
+  if (!out) return;
+  const selected = selectedCards();
+  const laneCards = selected.filter((card) => cardKind(card) === "lane");
+  const current = new Map(laneCards.map((card) => [cardUid(card), card]));
+  draft.moveOrder = draft.moveOrder.filter((uid) => current.has(uid));
+  for (const [uid] of current) {
+    if (!draft.moves.has(uid)) draft.moves.set(uid, { direction: myHorse()?.lane === 12 ? -1 : 1, steps: 1, when: "before" });
+    if (!draft.moveOrder.includes(uid)) draft.moveOrder.push(uid);
+  }
+  out.replaceChildren();
+  if (laneCards.length) {
+    const lanes = make("div");
+    lanes.append(make("h3", "换线顺序"));
+    for (const [index, uid] of draft.moveOrder.entries()) {
+      const card = current.get(uid);
+      const move = draft.moves.get(uid);
+      const laneLimit = laneLimitFor(card, selected);
+      const saveMove = (property, value) => {
+        move[property] = value;
+        if (property !== "steps" && selected.some((item) => ["Y20", "B09"].includes(cardId(item)))) {
+          drawPlanFields();
+        }
+        schedulePreview();
+      };
+      const row = make("div", undefined, "move-row");
+      row.append(
+        make("strong", cardName(card)),
+        field("发生时点", selector([{ value: "before", label: "前进之前" }, { value: "after", label: "前进之后" }], move.when, cardName(card) + "时点", (value) => saveMove("when", value))),
+        field("方向", selector([{ value: -1, label: "向左" }, { value: 1, label: "向右" }], move.direction, cardName(card) + "方向", (value) => saveMove("direction", Number(value)))),
+        field("道数", selector(Array.from({ length: Math.max(laneLimit, move.steps) }, (_, i) => ({
+          value: i + 1, label: i + 1 > laneLimit ? i + 1 + "（超当前上限）" : i + 1,
+        })), move.steps, cardName(card) + "道数", (value) => saveMove("steps", Number(value)))),
+      );
+      const orderButtons = make("div", undefined, "toolbar");
+      for (const dir of [-1, 1]) {
+        const change = button(dir === -1 ? "上移" : "下移", () => {
+          const other = index + dir;
+          [draft.moveOrder[index], draft.moveOrder[other]] = [draft.moveOrder[other], draft.moveOrder[index]];
+          drawPlanFields();
+          schedulePreview();
+        }, undefined, index + dir < 0 || index + dir >= draft.moveOrder.length);
+        change.setAttribute("aria-label", cardName(card) + (dir === -1 ? "上移" : "下移"));
+        orderButtons.append(change);
+      }
+      row.append(orderButtons);
+      lanes.append(row);
+    }
+    out.append(lanes);
+  }
+  const root = make("div");
+  root.id = "root-fields";
+  const opening = make("div");
+  opening.id = "opening-shift-fields";
+  out.append(root, opening);
+  drawRootFields();
+  drawOpeningShiftFields();
+  drawRecoveryValues();
+  for (const card of selected) {
+    const target = drawSkillTarget(card, selected);
+    if (target) out.append(target);
+  }
+  if (selected.some((card) => cardId(card) === "Y13")) {
+    out.append(make("p", "押上余力需要在准备回复后支付 2 点基础耐力。耐受牌不能代付。", "muted"));
+  }
+  if (selected.some((card) => cardId(card) === "Y03")) {
+    const distance = make("input");
+    distance.type = "number";
+    distance.min = "0";
+    distance.step = "1";
+    distance.placeholder = "留空表示尽量走";
+    distance.value = draft.distance;
+    distance.addEventListener("input", () => {
+      draft.distance = distance.value;
+      schedulePreview();
+    });
+    out.append(field("自由步幅 · 计划前进（并道扣费后）", distance));
+  }
+}
+
+function drawRootFields() {
+  const elem = byId("root-fields");
+  if (!elem) return;
+  const hasSpeed = selectedCards().some((card) => cardKind(card) === "speed");
+  const independentWindow = state.round >= 15 && state.round <= 18;
+  const remaining = remainingResources(myHorse() || {}).guts;
+  const estimated = independentWindow && hasSpeed ? Math.min(4, 2 * Math.floor(remaining / 2)) : 0;
+  const independentMax = previewIsCurrent ? number(preview?.independent_root_max, estimated) : estimated;
+  if (draft.rootMode === "independent" && (!independentWindow || !hasSpeed)) {
+    draft.rootMode = "follow";
+    draft.root = 0;
+  }
+  const head = make("h3", "根性与省耐");
+  const fields = make("div", undefined, "choice-row");
+  if (independentWindow) {
+    const modes = [
+      { value: "follow", label: "借前马发力" },
+      { value: "independent", label: "独立冲刺", disabled: independentMax < 2 },
+    ];
+    fields.append(field("根性方式", selector(modes, draft.rootMode, "根性方式", (value) => {
+      draft.rootMode = value;
+      draft.rootSource = "";
+      draft.root = 0;
+      if (value === "independent") draft.save = false;
+      drawRootFields();
+      schedulePreview();
+    })));
+  }
+
+  if (draft.rootMode === "independent") {
+    const amounts = [0, 2, 4].filter((amount) => amount <= Math.max(independentMax, draft.root));
+    fields.append(field("投入根性", selector(amounts.map((amount) => ({
+      value: amount, label: amount === 0 ? "不投入" : amount + " 点 · 前进加 " + amount / 2 + " 格",
+    })), draft.root, "投入根性", (value) => {
+      draft.root = Number(value);
+      drawRootFields();
+      schedulePreview();
+    })));
+    elem.replaceChildren(head, fields, make("p", "末四轮可独立冲刺。需要执行普通速度牌，本轮也不能同时选择省耐或借势。", "muted"));
+    return;
+  }
+
+  const available = list(preview?.root_options);
+  const chosen = available.find((entry) => String(entry.id) === draft.rootSource);
+  const options = available.map((entry) => ({
+    value: entry.id,
+    label: (entry.name || entry.id) + " · 参照 " + entry.q + " 格",
+    disabled: !entry.max_root,
+  }));
+  if (draft.rootSource && !chosen) options.push({ value: draft.rootSource, label: "原前马需要重新确认" });
+  fields.append(field("根性参照", selector([{ value: "", label: "不借势" }, ...options], draft.rootSource, "根性参照", (value) => {
+    draft.rootSource = value;
+    const source = available.find((entry) => String(entry.id) === value);
+    draft.root = value ? Math.min(number(source?.max_root, 4), draft.root || 1) : 0;
+    if (value) draft.save = false;
+    drawRootFields();
+    schedulePreview();
+  })));
+  const maxRoot = Math.max(draft.root, Math.min(4, number(chosen?.max_root, draft.rootSource ? 4 : 0)));
+  fields.append(field("投入根性", selector(Array.from({ length: maxRoot + 1 }, (_, value) => ({ value, label: value + " 点" })), draft.root, "投入根性", (value) => {
+    draft.root = Number(value);
+    if (draft.root) draft.save = false;
+    drawRootFields();
+    schedulePreview();
+  })));
+  const save = make("input");
+  save.type = "checkbox";
+  save.checked = draft.save;
+  save.addEventListener("change", () => {
+    draft.save = save.checked;
+    if (draft.save) {
+      draft.rootSource = "";
+      draft.root = 0;
+    }
+    drawRootFields();
+    schedulePreview();
+  });
+  const saveLabel = make("label", undefined, "check-label");
+  saveLabel.append(save, make("span", "选择省耐跟跑"));
+  elem.replaceChildren(head, fields, saveLabel);
+}
+
+function drawOpeningShiftFields() {
+  const elem = byId("opening-shift-fields");
+  if (!elem) return;
+  const horse = myHorse();
+  const remaining = number(horse?.opening_shift_remaining);
+  if (state.round < 1 || state.round > 3 || remaining <= 0) {
+    draft.openingShift = 0;
+    elem.replaceChildren();
+    elem.hidden = true;
+    return;
+  }
+  elem.hidden = false;
+  const maximum = previewIsCurrent ? number(preview?.opening_shift_max, Math.min(4, remaining)) : Math.min(4, remaining);
+  const direction = horse.opening_shift_direction === -1 || horse.opening_shift_direction === "left" ? "向左" : "向右";
+  const options = Array.from({ length: Math.max(maximum, draft.openingShift) + 1 }, (_, steps) => ({
+    value: steps,
+    label: steps ? direction + " " + steps + " 道 · 少走 " + Math.ceil(steps / 2) + " 格" + (steps > maximum ? "（超当前上限）" : "") : "本轮不使用",
+  }));
+  const control = selector(options, draft.openingShift, "末置并道", (value) => {
+    draft.openingShift = Number(value);
+    schedulePreview();
+  });
+  elem.replaceChildren(
+    make("h3", "起跑并道"),
+    make("p", "剩 " + remaining + "／" + number(horse.opening_shift_initial, remaining) + " 道。可分轮使用，第三轮结束时到期。", "muted"),
+    field("末置并道", control),
+    make("p", "每并 2 道扣 1 格前进，向上取整。不占执行牌位，也不加骰。前进不足以支付时不能并道。", "muted"),
+    make("p", "并道排在所有动作之后，逐道检查占位。承诺后扣费并用掉额度，受阻或被妨害取消时照付。", "muted"),
+  );
+}
+
+function drawSkillTarget(card, selected) {
+  const id = cardId(card);
+  const cardTargetLabels = {
+    Y02: "选择一张执行的速度牌",
+    Y04: "自动选择印面骰最高的换线牌",
+    Y12: "自动选择最低速牌，同速可另选",
+    Y20: "自动选择向内的普通换线",
+    B04: "只回复，不置顶",
+    B09: "自动选择前进之后的普通换线",
+    B11: "只回复，不置顶",
+  };
+  if (!Object.hasOwn(cardTargetLabels, id) && !["Y16", "B10", "B13", "R01", "R02", "R03"].includes(id)) return null;
+  const uid = cardUid(card);
+  const value = draft.targets[uid] || {};
+  const row = make("div", undefined, "choice-row");
+  const update = (name, selection) => {
+    draft.targets[uid] ||= {};
+    if (selection === "") delete draft.targets[uid][name];
+    else draft.targets[uid][name] = selection;
+    if (id === "Y20") drawPlanFields();
+    schedulePreview();
+  };
+  if (Object.hasOwn(cardTargetLabels, id)) {
+    const eligible = skillCardOptions(id, selected);
+    const options = eligible.map((entry) => ({ value: cardUid(entry), label: cardName(entry) + " · " + cardId(entry) }));
+    const label = cardName(card) + "的牌";
+    const selectedUid = options.some((option) => option.value === value.card_uid) ? value.card_uid : "";
+    row.append(field(label, selector([{ value: "", label: cardTargetLabels[id] }, ...options], selectedUid, label, (choice) => update("card_uid", choice))));
+    if (!options.length && id === "Y12") row.append(make("p", "至少选两张普通速度牌。", "muted"));
+    if (!options.length && id === "Y20") row.append(make("p", "在弯道将一张普通换线牌设为向内。选中后可在上方调整道数。", "muted"));
+    if (!options.length && id === "B09") row.append(make("p", "想减骰时，把普通换线移到前进之后。", "muted"));
+  } else if (id === "Y16") {
+    const label = cardName(card) + " · 最后加换一道";
+    const options = [{ value: "", label: "选择左或右" }, { value: -1, label: "向左一道" }, { value: 1, label: "向右一道" }];
+    row.append(field(label, selector(options, value.direction, label, (choice) => update("direction", choice === "" ? "" : Number(choice)))));
+  } else if (id === "B10") {
+    const label = cardName(card) + "的耐受牌";
+    const options = list(myHorse()?.tolerance).filter((entry) => number(entry.used) > 0).map((entry) => ({
+      value: cardUid(entry.card), label: cardName(entry.card) + " · 已承接 " + entry.used + " 点",
+    }));
+    const optionsWithDefault = [{ value: "", label: options.length ? "自动清除已承接最多的一张" : "暂无可清理的临时耐受" }, ...options];
+    const selectedUid = options.some((option) => option.value === value.tolerance_uid) ? value.tolerance_uid : "";
+    row.append(field(label, selector(optionsWithDefault, selectedUid, label, (choice) => update("tolerance_uid", choice))));
+  } else if (id === "B13") {
+    const trim = make("input");
+    trim.type = "checkbox";
+    trim.disabled = !canTrimSpeed(selected);
+    trim.checked = !trim.disabled && value.trim === true;
+    trim.addEventListener("change", () => update("trim", trim.checked));
+    const label = make("label", undefined, "check-label");
+    label.append(trim, make("span", cardName(card) + " · 少前进一格，最多减两颗该牌印面骰"));
+    row.append(label);
+    if (trim.disabled) row.append(make("p", "只执行一张牌面至少 4 格的普通速度牌时可选择调步。", "muted"));
+  } else {
+    const own = myHorse();
+    const horses = list(state.horses).filter((horse) => {
+      if (horseId(horse) === humanId() || horse.acted === true) return false;
+      return id === "R03" || (Math.abs(horse.x - own.x) <= 4 && Math.abs(horse.lane - own.lane) <= 1);
+    });
+    const options = horses.map((horse) => ({ value: horseId(horse), label: horseName(horse) }));
+    const label = cardName(card) + "的对象";
+    const prompt = id === "R03" ? "选择轮初能向你借势的未行动后马" : "选择四格内同道或邻道的未行动马";
+    row.append(field(label, selector([{ value: "", label: prompt }, ...options], value.horse, label, (choice) => update("horse", choice))));
+    if (id === "R01") {
+      const ownLane = number(myHorse()?.lane);
+      const lanes = [ownLane - 1, ownLane, ownLane + 1].filter((lane) => lane >= 1 && lane <= 12);
+      row.append(field("施压跑线", selector([{ value: "", label: "选择跑线" }, ...lanes.map((lane) => ({ value: lane, label: "第 " + lane + " 道" }))], value.lane, "施压跑线", (choice) => update("lane", choice === "" ? "" : Number(choice)))));
+    }
+  }
+  return row;
+}
+
+function makePlan() {
+  const picked = [...draft.picks];
+  const selected = selectedCards();
+  const targets = {};
+  for (const card of selected) {
+    const uid = cardUid(card);
+    const id = cardId(card);
+    if (!draft.targets[uid]) continue;
+    const target = { ...draft.targets[uid] };
+    if (target.card_uid && !skillCardOptions(id, selected).some((entry) => cardUid(entry) === target.card_uid)) {
+      delete target.card_uid;
+    }
+    if (id === "B10" && target.tolerance_uid && !list(myHorse()?.tolerance).some((entry) => (
+      number(entry.used) > 0 && cardUid(entry.card) === target.tolerance_uid
+    ))) delete target.tolerance_uid;
+    if (id === "B13" && !canTrimSpeed(selected)) delete target.trim;
+    if (Object.keys(target).length) targets[uid] = target;
+  }
+  return {
+    execute: picked,
+    moves: draft.moveOrder.filter((uid) => draft.picks.has(uid)).map((uid) => ({ uid, ...draft.moves.get(uid) })),
+    root_mode: draft.rootMode,
+    root_source: draft.rootMode === "follow" && draft.root > 0 ? draft.rootSource || null : null,
+    root: draft.root,
+    save: draft.save,
+    opening_shift: draft.openingShift,
+    targets,
+    distance: selected.some((card) => cardId(card) === "Y03") && draft.distance !== "" ? Number(draft.distance) : null,
+  };
+}
+
+function schedulePreview() {
+  haltPreview();
+  previewIsCurrent = false;
+  drawRecoveryValues();
+  const commit = byId("commit-plan");
+  if (commit) commit.disabled = true;
+  if (state?.phase !== "plan" || inFlight) return;
+  const plan = makePlan();
+  const epoch = previewEpoch;
+  const previous = byId("plan-preview");
+  if (previous) previous.setAttribute("aria-busy", "true");
+  previewTimer = setTimeout(async () => {
+    previewController = new AbortController();
+    try {
+      const response = await api({ action: "preview", plan }, previewController.signal);
+      if (previewEpoch !== epoch || state.phase !== "plan") return;
+      preview = response.preview || { valid: false, errors: [response.error || "本次预览未能完成。"] };
+      previewIsCurrent = true;
+      drawRootFields();
+      drawOpeningShiftFields();
+      drawRecoveryValues();
+      drawPreview();
+      drawBoard();
+    } catch (error) {
+      if (error.name === "AbortError" || epoch !== previewEpoch) return;
+      preview = { valid: false, errors: ["不能预览：" + asText(error)] };
+      previewIsCurrent = true;
+      drawPreview();
+    }
+  }, 130);
+}
+
+function drawPreview() {
+  const out = byId("plan-preview");
+  if (!out) return;
+  out.setAttribute("aria-busy", String(!previewIsCurrent));
+  out.replaceChildren(make("h3", "掷骰前预览"));
+  if (!preview) {
+    out.append(make("p", "正在计算当前计划。", "muted"));
+    return;
+  }
+  const fields = make("dl");
+  const openingCost = number(preview.opening_shift_cost);
+  for (const [label, value] of [
+    ["基础骰", preview.base_dice], ["总行动骰", preview.dice],
+    ["普通速度", preview.ordinary_speed],
+    ["并道扣费前的前进上限", openingCost ? preview.forward_before_opening_cost : null],
+    ["并道扣除前进", openingCost || null],
+    [openingCost ? "扣费后计划前进" : "合并前进", preview.forward],
+    ["根性追加前进", preview.root_bonus || null],
+    ["准备后退", preview.retreat], ["实际可回复耐力", preview.effective_heal ?? preview.heal],
+    ["准备时支付耐力", preview.stamina_cost || null],
+    ["清除临耐命中", preview.cleared_tolerance_hits || null],
+    ["承诺消耗并道额度", preview.opening_shift_spent || null],
+  ]) {
+    if (value !== undefined && value !== null && typeof value !== "object") fields.append(make("dt", label), make("dd", value));
+  }
+  out.append(fields);
+  const end = routePoint(preview.end);
+  if (Number.isFinite(end.x) && Number.isFinite(end.lane)) {
+    const stops = previewPoints(preview, myHorse()).map((stop) => stop.lane + " 道第 " + stop.x + " 格");
+    out.append(make("p", "路线 " + stops.join(" → "), "preview-route"));
+  }
+  if (list(preview.route).some((action) => action.source === "skill" && action.kind === "lane")) {
+    out.append(make("p", "路线包含技能换线，仍检查占位并受换线妨害。", "muted"));
+  }
+  out.append(make("p", "每次未承接的命中产生 3 点妨害，从路线末尾往前扣。取消一整段换线用 2 点，削减前进每格用 1 点。", "muted"));
+  for (const [values, className] of [[list(preview.errors), "preview-errors"], [list(preview.warnings), "preview-warnings"]]) {
+    if (values.length) {
+      const items = make("ul", undefined, className);
+      for (const value of values) items.append(make("li", asText(value)));
+      out.append(items);
+    }
+  }
+  if (preview.valid) out.append(make("p", "可以承诺。实跑仍以实际骰子和占位为准。", "preview-valid"));
+  const commit = byId("commit-plan");
+  if (commit) commit.disabled = !(previewIsCurrent && preview.valid);
+}
+
+function drawVouchers() {
+  const vouchers = list(state?.player?.vouchers);
+  const unique = state?.player?.unique_voucher;
+  byId("vouchers-panel").hidden = (!vouchers.length && !unique) || ["setup", "skill_draft", "finished"].includes(state?.phase);
+  const out = byId("vouchers");
+  out.replaceChildren();
+  if (unique?.card) {
+    const row = make("div", undefined, "voucher-row unique-voucher-row");
+    const summary = make("div");
+    summary.append(make("h3", "固有凭证 · " + cardName(unique.card)), make("p", describeCard(unique.card)));
+    const status = unique.used ? "已洗入抽牌堆"
+      : "翻牌后可兑换一次，随机洗匀抽牌堆。需要保留学习牌在堆顶时，先兑固有，再学习。";
+    const use = button(unique.used ? "已兑换" : "洗入固有技能", () => {
+      use.disabled = true;
+      dispatch("redeem_unique").finally(() => {
+        if (use.isConnected) use.disabled = !state?.player?.unique_voucher?.can_redeem;
+      });
+    }, undefined, unique.used || !unique.can_redeem);
+    use.id = "redeem-unique";
+    row.append(summary, make("span", status, "muted"), use);
+    out.append(row);
+  }
+  if (state?.phase === "plan" && state.player?.pending_heal) {
+    out.append(make("p", "已安排准备回复 " + state.player.pending_heal + " 点耐力。预览已计入。", "muted"));
+  }
+  for (const voucher of vouchers) {
+    const row = make("div", undefined, "voucher-row");
+    const summary = make("div");
+    summary.append(make("h3", asText(voucher.label || voucher.event_id || voucher.id)));
+    const detail = voucher.queued ? "已安排在准备时兑现" : voucher.used ? "已兑现"
+      : voucher.skill_id ? "已选技能 " + skillLabel(voucher.skill_id)
+      : voucher.result || (voucher.amount ? "幅度 " + voucher.amount : "");
+    if (detail) summary.append(make("p", asText(detail)));
+    row.append(summary);
+    const kind = String(voucher.kind || "");
+    const replacing = kind === "replace" || (list(voucher.targets).length > 0 && kind !== "delete");
+    const deleting = ["delete", "remove", "trim"].includes(kind);
+    const phaseAllowed = deleting ? state.phase === "cleanup" : state.phase === "plan";
+    const targets = replacing ? list(state.covered).filter((entry) => list(voucher.targets).includes(cardId(entry)))
+      : deleting ? list(state.player?.cleanup_cards) : [];
+    const candidates = targets.map((entry) => ({ value: cardUid(entry), label: cardName(entry) + " · " + cardId(entry) }));
+    const use = button(voucher.queued ? "等待结算" : voucher.used ? "已兑现" : "兑现", () => {
+      const fields = { voucher_id: voucher.id };
+      if (targetSelect?.value) fields.target_uid = targetSelect.value;
+      dispatch("voucher", fields);
+    }, undefined, Boolean(voucher.used || voucher.queued || !phaseAllowed || ((replacing || deleting) && !candidates.length)));
+    let targetSelect = null;
+    if ((replacing || deleting) && !voucher.used) {
+      targetSelect = selector(candidates.length ? candidates : [{ value: "", label: "当前没有可用目标" }], candidates[0]?.value || "", "凭证目标", () => {});
+      targetSelect.disabled = !phaseAllowed || !candidates.length;
+      row.append(targetSelect);
+    } else {
+      row.append(make("span", phaseAllowed || voucher.used ? "" : deleting ? "个人结算后使用" : "规划时使用", "muted"));
+    }
+    row.append(use);
+    out.append(row);
+  }
+}
+
+function drawCleanup(out) {
+  const result = state.last_result || {};
+  const outcome = result.actual || result.end || {};
+  const details = make("div", undefined, "preview");
+  details.append(make("h3", "本人的实际动作"));
+  if (Array.isArray(result.rolls)) {
+    details.append(make("p", result.rolls.length ? "骰子 " + result.rolls.join("、") : "这次无需掷骰。"));
+  }
+  const position = routePoint(outcome);
+  if (Number.isFinite(position.x) && Number.isFinite(position.lane)) {
+    details.append(make("p", "落在第 " + position.lane + " 道第 " + position.x + " 格" +
+      (outcome.net === undefined ? "" : " · 净移动 " + outcome.net + " 格") +
+      (outcome.overflow === undefined ? "" : " · 溢出 " + outcome.overflow + " 次")));
+  }
+  const notes = list(result.log).map(asText);
+  if (notes.length) {
+    const items = make("ul");
+    for (const note of notes) items.append(make("li", note));
+    details.append(items);
+  }
+  out.append(details);
+  const deletion = list(state.player?.vouchers).some((voucher) => voucher.kind === "delete" && !voucher.used);
+  if (deletion && list(state.player?.cleanup_cards).length) {
+    out.append(make("p", "可以在下方养成凭证里选择本轮弃置的基础操作牌并移出。", "muted"));
+  }
+  const actions = make("div", undefined, "form-actions");
+  actions.append(button("继续电脑行动与场地结算", () => dispatch("continue"), "primary"));
+  out.append(actions);
+}
+
+function drawFinish(out) {
+  const horses = list(state.horses).slice().sort((a, b) => number(b.x) - number(a.x));
+  const ranking = make("ol", undefined, "finish-order");
+  let rank = 1;
+  for (const [index, horse] of horses.entries()) {
+    if (index === 0 || number(horse.x) !== number(horses[index - 1].x)) rank = index + 1;
+    const tied = horses.filter((entry) => number(entry.x) === number(horse.x)).length > 1;
+    ranking.append(make("li", "第 " + rank + " 名" + (tied ? "（并列）" : "") + " · " + horseName(horse) + (horseId(horse) === humanId() ? "（你）" : "")));
+  }
+  out.append(ranking);
+  const actions = make("div", undefined, "form-actions");
+  actions.append(button("开另一场", () => {
+    setupVisible = true;
+    updateSetup();
+    byId("setup-panel").scrollIntoView({ block: "nearest" });
+  }, "primary"));
+  out.append(actions);
+}
+
+byId("show-setup").addEventListener("click", () => {
+  setupVisible = !setupVisible;
+  updateSetup();
+  if (!byId("setup-panel").hidden) byId("role-choice").focus();
+});
+byId("role-choice").addEventListener("change", drawRoleDescription);
+byId("npc-count").addEventListener("input", updateFieldCount);
+byId("setup-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const fields = { role: byId("role-choice").value, npc_mode: byId("initial-npc-mode").value, npc_count: byId("npc-count").valueAsNumber };
+  if (byId("seed").value !== "") fields.seed = Number(byId("seed").value);
+  dispatch("new_game", fields);
+});
+byId("practice-npc-mode").addEventListener("change", (event) => dispatch("npc_mode", { mode: event.target.value }));
+byId("director-buttons").addEventListener("click", (event) => {
+  const target = event.target.closest("button[data-director]");
+  if (target) dispatch("director", { kind: target.dataset.director });
+});
+byId("undo").addEventListener("click", () => dispatch("undo"));
+byId("export-save").addEventListener("click", () => dispatch("save"));
+byId("export-log").addEventListener("click", exportOperationLog);
+byId("import-save").addEventListener("click", () => byId("save-file").click());
+byId("save-file").addEventListener("change", async (event) => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  try {
+    const snapshot = JSON.parse(await file.text());
+    await dispatch("load", { snapshot });
+  } catch {
+    notice("无法读取这个存档。请选择试玩界面导出的 JSON 文件。");
+  }
+});
+byId("show-rules").addEventListener("click", () => byId("rules").showModal());
+
+api().then((response) => {
+  if (response.state) adopt(response.state);
+  if (response.error) notice(asText(response.error));
+}).catch((error) => notice("未能连接比赛服务：" + asText(error)));
