@@ -5,7 +5,7 @@ import unittest
 
 from horse_game.engine import make_horse, round_snapshot
 from horse_game.opening import setup_opening_shift
-from horse_game.pacer import resolve_pacer
+from horse_game.pacer import PACER_STAGE_STARTS, resolve_pacer
 
 
 class FixedPace:
@@ -33,21 +33,28 @@ class PacerFinishTests(unittest.TestCase):
         self.assertEqual(actual["forward"], actual["q"])
         return actual
 
-    def test_early_baselines_are_preserved_and_all_four_styles_build_speed(self):
-        expected = {
+    def test_all_styles_gain_one_grid_per_round_from_round_seven(self):
+        previous = {
             "escape": ((8, 8, 6), (8, 10, 11, 12)),
             "front": ((7, 8, 7), (9, 11, 12, 13)),
             "stalk": ((6, 8, 7), (10, 12, 13, 15)),
             "close": ((5, 7, 8), (11, 13, 15, 17)),
         }
-        for style, (stages, finish) in expected.items():
-            for number, baseline in zip((1, 6, 14, 15, 16, 17, 18), (*stages, *finish)):
+        self.assertEqual((1, 6, 7, 12, 15), PACER_STAGE_STARTS)
+        for style, (stages, finish) in previous.items():
+            early, mid, bend = stages
+            old_paces = [early] * 5 + [mid] * 6 + [bend] * 3 + list(finish)
+            total = 0
+            for number, old_baseline in enumerate(old_paces, 1):
                 with self.subTest(style=style, round=number):
+                    baseline = old_baseline + int(number >= 7)
                     horse = runner("p1", 20, 5, pacer=True, style=style)
                     human = runner("p0", 200, 12, human=True)
                     result = self.move(horse, number, human)
                     self.assertEqual(baseline, result["declared_speed"])
                     self.assertEqual(baseline, result["forward"])
+                    total += result["declared_speed"]
+            self.assertEqual(sum(old_paces) + 12, total, style)
 
     def test_late_styles_can_find_an_outer_line_before_exiting_a_bend(self):
         for direction, lane, end_lane, muddy in (("left", 2, 3, [1, 2]), ("right", 11, 10, [11, 12])):
@@ -56,22 +63,24 @@ class PacerFinishTests(unittest.TestCase):
                 lead = runner("p2", 33, lane)
                 horse = runner("p1", 20, lane, pacer=True, style="stalk")
                 actual = self.move(horse, 14, lead, track=track)
-                self.assertEqual((7, lane, end_lane), (actual["forward"], actual["advance_lane"], actual["lane"]))
+                self.assertEqual((8, lane, end_lane), (actual["forward"], actual["advance_lane"], actual["lane"]))
                 self.assertTrue(actual["sprint_preparation"])
 
                 horse = runner("p1", 20, lane, pacer=True, style="stalk")
-                occupied = runner("p3", 27, end_lane)
+                occupied = runner("p3", 28, end_lane)
                 actual = self.move(horse, 14, lead, occupied, track=track)
-                self.assertEqual(7, actual["forward"])
+                self.assertEqual(8, actual["forward"])
                 self.assertNotEqual(end_lane, actual["lane"])
                 self.assertFalse(actual["sprint_preparation"])
 
     def test_straight_preparation_uses_the_next_rounds_higher_pace(self):
-        horse = runner("p1", 20, 2, pacer=True, style="stalk")
-        lead = runner("p2", 46, 2)
-        result = self.move(horse, 16, lead)
-        self.assertTrue(result["sprint_preparation"])
-        self.assertEqual((12, 2, 3), (result["forward"], result["advance_lane"], result["lane"]))
+        for nose, prepared, landing_lane in ((48, True, 3), (49, False, 2)):
+            with self.subTest(nose=nose):
+                horse = runner("p1", 20, 2, pacer=True, style="stalk")
+                lead = runner("p2", nose, 2)
+                result = self.move(horse, 16, lead)
+                self.assertEqual(prepared, result["sprint_preparation"])
+                self.assertEqual((13, 2, landing_lane), (result["forward"], result["advance_lane"], result["lane"]))
 
     def test_merge_requires_clearance_at_the_paid_landing_point(self):
         horse = runner("p1", 20, 12, pacer=True, style="escape")

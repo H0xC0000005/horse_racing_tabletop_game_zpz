@@ -20,30 +20,30 @@ from .data import PACER_FINAL_BONUS, PACER_MAX_SPEED, PACER_SPEED_RANGE
 from .opening import opening_shift_cost, opening_shift_direction, opening_shift_max
 
 
-PACER_STAGE_STARTS = (1, 6, 12, 15)
+PACER_STAGE_STARTS = (1, 6, 7, 12, 15)
 PACER_TACTICS = {
     "escape": {
         "label": "逃",
-        "stages": (8, 8, 6),
-        "finish": (8, 10, 11, 12),
+        "stages": (8, 8, 9, 7),
+        "finish": (9, 11, 12, 13),
         "description": "开局抢前，最终弯道收速，终直逐轮发力。直道受阻时倾向内侧邻道。",
     },
     "front": {
         "label": "先行",
-        "stages": (7, 8, 7),
-        "finish": (9, 11, 12, 13),
+        "stages": (7, 8, 9, 8),
+        "finish": (10, 12, 13, 14),
         "description": "前中盘保持较稳的配速，终点直道不断提速。直道受阻时倾向内侧邻道。",
     },
     "stalk": {
         "label": "差",
-        "stages": (6, 8, 7),
-        "finish": (10, 12, 13, 15),
+        "stages": (6, 8, 9, 8),
+        "finish": (11, 13, 14, 16),
         "description": "中段跟进，最终弯道择机展线，终点直道持续加速。受阻时倾向外侧邻道。",
     },
     "close": {
         "label": "追",
-        "stages": (5, 7, 8),
-        "finish": (11, 13, 15, 17),
+        "stages": (5, 7, 8, 9),
+        "finish": (12, 14, 16, 18),
         "description": "前半段留力，最终弯道择机展线，终点直道逐轮加速。受阻时倾向外侧邻道。",
     },
 }

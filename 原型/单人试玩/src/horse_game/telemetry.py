@@ -207,6 +207,7 @@ class Recorder:
                                    "lane_action_cost": LANE_DAMAGE_COST, "order": "reverse_route",
                                    "carry_remainder": True},
                       "recover_other_card_decay": "per_other_executed_card_before_clipping_self_excluded",
+                      "recovery_movement": "stationary_no_rear_clearance_or_push",
                       "opening_shift": {"last_round": OPENING_SHIFT_LAST_ROUND,
                                         "max_per_round": OPENING_SHIFT_PER_ROUND,
                                         "left_budget": "max(0,gate_lane-2)", "right_budget": "max(0,11-gate_lane)",

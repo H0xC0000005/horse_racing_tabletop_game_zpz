@@ -69,7 +69,7 @@ class BalanceRulesTests(unittest.TestCase):
         result = preview(horses, "p0", plan, context)
         self.assertTrue(result["valid"], result["errors"])
         self.assertEqual({"play-2": 0, "play-3": 0, "play-4": 0}, result["recover_heals"])
-        self.assertEqual((4, 0, 0), (result["retreat"], result["heal"], result["effective_heal"]))
+        self.assertEqual((0, 0, 0), (result["retreat"], result["heal"], result["effective_heal"]))
         self.assertEqual(["play-0", "play-5"], result["skill_effects"]["exempt_base"])
 
     def test_independent_root_pays_four_for_two_and_does_not_inflate_q(self):

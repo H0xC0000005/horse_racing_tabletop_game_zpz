@@ -1,7 +1,7 @@
 """助手整理的首版卡牌、角色、养成与示范赛道数据。"""
 
 # Prototype balance values live here; the original paper design stays separate.
-BALANCE_VERSION = "0.6.0-存耐与末段冲刺"
+BALANCE_VERSION = "0.7.0-原地存耐与配速加强"
 CURVE_HIT_LOSS = 1
 OVERFLOW_DAMAGE = 3
 LANE_DAMAGE_COST = 2
@@ -47,16 +47,16 @@ def _lane(card_id, name, lane, dice):
     }
 
 
-def _recover(card_id, name, retreat, heal):
+def _recover(card_id, name, heal):
     return {
         "id": card_id,
         "name": name,
         "kind": "recover",
-        "retreat": retreat,
+        "retreat": 0,
         "heal": heal,
         "heal_other_card_decay": 1,
         "dice": 0,
-        "description": f"合法后退 {retreat} 格，基础回复 {heal} 点。每多执行一张其他牌，少回 1 点，最低为 0。回复为 0 仍须后退。牌面额外骰 0 颗。",
+        "description": f"原地存耐，基础回复 {heal} 点。每多执行一张其他牌，少回 1 点，最低为 0。不后退，不受后马占位限制。牌面额外骰 0 颗。",
     }
 
 
@@ -93,17 +93,17 @@ CARDS = {
         _speed("S6", "速度 6", 6, 3),
         _lane("L1", "换线 1", 1, 1),
         _lane("L2", "换线 2", 2, 2),
-        _recover("R1", "小幅存耐", 1, 2),
-        _recover("R2", "大幅存耐", 2, 4),
+        _recover("R1", "小幅存耐", 2),
+        _recover("R2", "大幅存耐", 4),
         _tolerance("T2", "临时耐受 2", 2),
         _tolerance("T3", "临时耐受 3", 3),
         _speed("BB01", "长步速度", 7, 3),
         _speed("BB02", "稳步速度", 5, 1),
         _lane("BB03", "轻巧换线", 1, 0),
         _speed("BB04", "短步速度", 3, 0),
-        _recover("BB05", "长息存耐", 3, 5),
+        _recover("BB05", "长息存耐", 5),
         _tolerance("BB06", "厚实耐受", 4),
-        _recover("BB07", "整息存耐", 1, 4),
+        _recover("BB07", "整息存耐", 4),
         _speed("BB08", "从容短步", 3, 0),
         _skill(
             "U-BIG",
@@ -153,7 +153,7 @@ CARDS = {
         _skill("Y12", "松紧有度", "yellow", "执行至少两张普通速度。前进加 2 格；最低速一张免牌面骰及自身烂地骰，且它和本技能都不计基础骰张数。同速可自选。"),
         _skill("Y13", "押上余力", "yellow", "执行普通速度，准备回复后占用 2 个基础耐力空位，前进加 8 格。须付得起，不能用临时耐受代付。"),
         _skill("Y14", "天宽路阔", "yellow", "执行普通速度，本道及左右相邻道、马鼻相距至多 4 格的其他马合计至多一匹时，前进加 4 格。"),
-        _skill("Y15", "借退起势", "yellow", "同时执行普通存耐和普通速度时，前进加 5 格。存耐照常后退、回复。"),
+        _skill("Y15", "调息起势", "yellow", "同时执行普通存耐和普通速度时，前进加 5 格。存耐原地回复，递减照常；回复为 0 也可触发。"),
         _skill("Y16", "落脚有余", "yellow", "执行普通速度时，前进加 2 格，并在全部前进与普通换线之后向选定方向横移 1 道。仍检查占位与换线妨害。"),
         _skill("Y17", "留牌藏锋", "yellow", "执行普通速度，且至少一张翻开的普通速度不执行时，前进加 4 格。未执行牌照常弃掉。"),
         _skill("Y18", "碎步成势", "yellow", "有牌面不超过 3 格的普通速度时，前进加 2 格，每张这种小速度牌再加 2 格。"),
@@ -212,8 +212,8 @@ CARDS = {
         _lane("M07", "轻盈跨线", 2, 1),
         _lane("M08", "顺势切线", 1, 0),
         _lane("M09", "宽幅跨线", 3, 2),
-        _recover("M10", "匀息存耐", 1, 3),
-        _recover("M11", "长歇存耐", 2, 5),
+        _recover("M10", "匀息存耐", 3),
+        _recover("M11", "长歇存耐", 5),
         _tolerance("M12", "加厚耐受", 3),
         _tolerance("M13", "备用护具", 4),
         _speed("M14", "加练速度", 3, 1),
@@ -263,7 +263,7 @@ ROLES = {
         "en": "Cool Customer",
         "unique": "U-COOL",
         "special": ["BB05", "BB05", "BB06", "BB06"],
-        "description": "用长一些的退路换耐力，再挂厚实耐受支持持续跑动。固有技能擅长在马群中恢复。",
+        "description": "以大幅原地存耐与厚实耐受支持持续跑动。固有技能擅长在马群中恢复。",
     },
     "encore": {
         "id": "encore",

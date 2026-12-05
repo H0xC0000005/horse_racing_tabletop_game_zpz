@@ -933,7 +933,7 @@ function describeCard(card) {
   const dice = " · " + number(card?.dice) + " 额外骰";
   if (card?.speed) return "前进 " + card.speed + " 格" + dice;
   if (card?.lane) return "至多换 " + card.lane + " 道" + dice;
-  if (card?.retreat) return "后退 " + card.retreat + " 格，回复 " + card.heal + dice;
+  if (cardKind(card) === "recover") return "原地回复 " + number(card.heal) + " 点" + dice;
   if (card?.capacity) return "备用容量 " + card.capacity;
   return cardKind(card) === "skill" ? skillLabel(cardId(card)) : "";
 }
@@ -975,7 +975,7 @@ function drawRecoveryValues() {
     const resolved = previewIsCurrent && isSelected ? preview?.recover_heals?.[uid] : undefined;
     const recovery = resolved ?? Math.max(0, number(card.heal) - otherCards * number(card.heal_other_card_decay));
     const label = isSelected ? "本轮可回 " : "若选此牌可回 ";
-    line.textContent = label + recovery + " 点" + (recovery === 0 ? "，仍退 " + card.retreat + " 格" : "");
+    line.textContent = label + recovery + " 点";
   }
 }
 
@@ -1421,7 +1421,7 @@ function drawPreview() {
     ["并道扣除前进", openingCost || null],
     [openingCost ? "扣费后计划前进" : "合并前进", preview.forward],
     ["根性追加前进", preview.root_bonus || null],
-    ["准备后退", preview.retreat], ["实际可回复耐力", preview.effective_heal ?? preview.heal],
+    ["准备后退", preview.retreat || null], ["实际可回复耐力", preview.effective_heal ?? preview.heal],
     ["准备时支付耐力", preview.stamina_cost || null],
     ["清除临耐命中", preview.cleared_tolerance_hits || null],
     ["承诺消耗并道额度", preview.opening_shift_spent || null],

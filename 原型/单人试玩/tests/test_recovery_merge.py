@@ -29,8 +29,42 @@ class GroupRecoveryTests(unittest.TestCase):
             {"play-0": 0, "play-1": 0, "play-2": 0, "play-3": 1},
             result["preview"]["recover_heals"],
         )
-        self.assertEqual((1, 5), (result["preview"]["effective_heal"], result["actual"]["retreat"]))
-        self.assertEqual((15, 11), (horse["x"], horse["stamina"]))
+        self.assertEqual((1, 0), (result["preview"]["effective_heal"], result["actual"]["retreat"]))
+        self.assertEqual((20, 11), (horse["x"], horse["stamina"]))
+
+    def test_all_zero_recovery_is_legal_and_keeps_position(self):
+        horse = runner(stamina=12)
+        horses = {"p0": horse, "p1": runner("p1", x=18)}
+        plan, context = play(horses, "R1", "R1", "R1")
+        result = resolve(horses, "p0", plan, context, ScriptedDice(1))
+        self.assertEqual({"play-0": 0, "play-1": 0, "play-2": 0}, result["preview"]["recover_heals"])
+        self.assertEqual((0, 0, 20, 12), (
+            result["preview"]["effective_heal"], result["actual"]["net"], horse["x"], horse["stamina"],
+        ))
+
+    def test_recovery_and_speed_advance_from_the_original_grid(self):
+        horse = runner(stamina=12)
+        trailing = runner("p1", x=18)
+        horses = {"p0": horse, "p1": trailing}
+        plan, context = play(horses, "R2", "S4")
+        result = resolve(horses, "p0", plan, context, ScriptedDice(1, 1))
+        self.assertEqual({"play-0": 3}, result["preview"]["recover_heals"])
+        self.assertEqual((24, 4, 0, 9), (
+            horse["x"], result["actual"]["net"], result["actual"]["retreat"], horse["stamina"],
+        ))
+        self.assertEqual((18, 6), (trailing["x"], trailing["lane"]))
+
+    def test_y15_triggers_when_executed_recovery_yields_zero(self):
+        horse = runner(stamina=12)
+        trailing = runner("p1", x=18)
+        horses = {"p0": horse, "p1": trailing}
+        plan, context = play(horses, "R1", "S4", "Y15")
+        result = resolve(horses, "p0", plan, context, ScriptedDice(1, 1, 1))
+        self.assertEqual({"play-0": 0}, result["preview"]["recover_heals"])
+        self.assertEqual((5, 9, 0), (
+            result["preview"]["skill_speed"], result["actual"]["net"], result["actual"]["retreat"],
+        ))
+        self.assertEqual((29, 18), (horse["x"], trailing["x"]))
 
     def test_skill_lane_and_tolerance_count_but_cover_and_voucher_do_not(self):
         horses = {"p0": runner(stamina=12)}

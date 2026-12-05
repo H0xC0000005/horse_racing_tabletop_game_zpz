@@ -9,7 +9,7 @@ import unittest
 from urllib.request import Request, urlopen
 
 from horse_game.data import CARDS, ROLES, TRACK
-from horse_game.engine import GameError, apply_field, base_dice, make_horse, preview, round_snapshot
+from horse_game.engine import GameError, apply_field, base_dice, make_horse, preview, resolve, round_snapshot
 from horse_game.server import make_server
 from horse_game.session import GameSession
 from horse_game.pacer import PACER_TACTICS, resolve_pacer
@@ -54,19 +54,25 @@ class PrototypeTests(unittest.TestCase):
         with self.assertRaises(GameError):
             base_dice(2, 3)
 
-    def test_preview_is_pure_and_full_retreat_is_required(self):
+    def test_rest_in_place_is_legal_with_a_horse_directly_behind(self):
         rng = random.Random(5)
         horse = make_horse("p0", "big", True, rng)
         other = make_horse("p1", "cool", False, rng)
-        horse.update(x=10, lane=4)
+        horse.update(x=10, lane=4, stamina=9)
         other.update(x=8, lane=4)
         card = {"uid": "recovery", "card_id": "R1"}
         horses = {"p0": horse, "p1": other}
         context = {"covered": [card], "snapshot": round_snapshot(horses), "round": 1, "track": TRACK[0]}
         before = deepcopy(horses)
-        result = preview(horses, "p0", {"execute": ["recovery"]}, context)
-        self.assertFalse(result["valid"])
+        plan = {"execute": ["recovery"]}
+        result = preview(horses, "p0", plan, context)
+        self.assertTrue(result["valid"], result["errors"])
         self.assertEqual(before, horses)
+        self.assertEqual((2, 0), (result["effective_heal"], result["retreat"]))
+        actual = resolve(horses, "p0", plan, context, rng)["actual"]
+        self.assertEqual((10, 4, 0, 0), (actual["x"], actual["lane"], actual["net"], actual["retreat"]))
+        self.assertEqual(7, horse["stamina"])
+        self.assertEqual(before["p1"], other)
 
     def test_bend_uses_shared_dice_and_frozen_lanes(self):
         class Sixes:
@@ -128,8 +134,8 @@ class PrototypeTests(unittest.TestCase):
         class Middle:
             def randint(self, low, high):
                 return 0
-        for style, r, expected, advance in (("close", 16, True, 13), ("stalk", 16, True, 12),
-                                           ("close", 18, False, 17), ("front", 16, False, 11)):
+        for style, r, expected, advance in (("close", 16, True, 14), ("stalk", 16, True, 13),
+                                           ("close", 18, False, 18), ("front", 16, False, 12)):
             with self.subTest(style=style, round=r):
                 horse = make_horse("p1", "big", False, random.Random(1))
                 horse.update(x=100, lane=2, pacer=True, style=style)
@@ -168,6 +174,37 @@ class PrototypeTests(unittest.TestCase):
             game.handle({"action": "voucher", "voucher_id": "test-delete", "target_uid": uid})
             self.assertNotIn(uid, horse["cleanup_cards"])
         check_cards(self, game)
+
+    def test_training_replacement_uses_and_resolves_the_rest_in_place_card(self):
+        game = GameSession()
+        game.handle({"action": "new_game", "role": "big", "seed": 28})
+        event = game.view()["training"]["event"]
+        self.assertEqual("E16", event["id"])
+        option = event["options"][0]
+        description = CARDS["M11"]["description"]
+        self.assertIn("原地存耐", description)
+        self.assertIn(description, option["label"])
+        for _ in range(4):
+            game.handle({"action": "train", "choice": 0})
+        for _ in range(3):
+            offer = game.view()["skill_draft"]
+            game.handle({"action": "draft_skill", "step": offer["step"], "skill_id": offer["choices"][0]["id"]})
+        view = game.view()
+        voucher = next(item for item in view["player"]["vouchers"] if item["event_id"] == event["id"])
+        self.assertEqual(option["label"], voucher["label"])
+        target = next(card["uid"] for card in view["hand"] if card["card_id"] == "R2")
+        game.handle({"action": "cover", "cards": [target]})
+        game.handle({"action": "voucher", "voucher_id": voucher["id"], "target_uid": target})
+        replacement = game.view()["covered"][0]
+        self.assertEqual((target, "M11", description), (
+            replacement["uid"], replacement["card_id"], replacement["description"],
+        ))
+        horse = game.s["horses"]["p0"]
+        horse["stamina"] = 7
+        origin = (horse["x"], horse["lane"])
+        game.handle({"action": "commit", "plan": {"execute": [target]}})
+        self.assertEqual(origin, (horse["x"], horse["lane"]))
+        self.assertEqual(2, horse["stamina"])
 
     def test_invalid_action_is_atomic_and_undo_restores_rng(self):
         game = start_race()
@@ -267,7 +304,7 @@ class PrototypeTests(unittest.TestCase):
             self.assertEqual("per_other_executed_card_before_clipping_self_excluded",
                              entries[0]["rules"]["recover_other_card_decay"])
             self.assertEqual(2, entries[0]["rules"]["opening_shift"]["lanes_per_forward_cost"])
-            self.assertEqual([11, 13, 15, 17], entries[0]["rules"]["pacer_tactics"]["close"]["finish"])
+            self.assertEqual([12, 14, 16, 18], entries[0]["rules"]["pacer_tactics"]["close"]["finish"])
             selection = entries[-1]["selection"]
             self.assertEqual("skill_draft", selection["kind"])
             self.assertEqual(offer["step"], selection["step"])

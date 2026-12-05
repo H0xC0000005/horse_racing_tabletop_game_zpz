@@ -330,7 +330,7 @@ def _skill_effects(rows, speed_cards, lanes, actions, horses, horse, cells, plan
             result["speed"] += 4
         elif effect == "Y15":
             if not speeds or not any(basic["kind"] == "recover" for _, basic in rows):
-                errors.append("借退起势需要同时执行普通速度牌和存耐牌。")
+                errors.append("调息起势需要同时执行普通速度牌和存耐牌。")
             result["speed"] += 5
         elif effect == "Y16":
             direction = target.get("direction")
@@ -537,7 +537,8 @@ def preview(horses, pid, plan, context):
     speed_cards = [(instance, card) for instance, card in rows if card["kind"] == "speed"]
     lanes = {instance["uid"]: card for instance, card in rows if card["kind"] == "lane"}
     ordinary = sum(card["speed"] for _, card in speed_cards)
-    retreat = sum(card.get("retreat", 0) for _, card in rows if card["kind"] == "recover")
+    # Retain the result field for saves/log readers; recovery no longer moves a horse.
+    retreat = 0
     recover_heals = {
         instance["uid"]: max(0, card["heal"] - card.get("heal_other_card_decay", 0) * max(0, len(rows) - 1))
         for instance, card in rows if card["kind"] == "recover"
@@ -545,8 +546,6 @@ def preview(horses, pid, plan, context):
     heal = sum(recover_heals.values())
     cells = _occupied(horses, pid)
     x, lane = horse["x"], horse["lane"]
-    if not all(_free(x - i, lane, cells) for i in range(1, retreat + 1)):
-        errors.append("后退路径受阻，当前存耐组合不能执行。")
 
     roots = _root_options(horses, horse, snapshot, round_number)
     root = plan.get("root", 0)
