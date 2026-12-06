@@ -11,7 +11,8 @@ from .data import (CARDS, CURVE_HIT_LOSS, EVENTS, INDEPENDENT_ROOT_MAX_BONUS,
                    OPENING_SHIFT_PER_ROUND, OPENING_SHIFT_LANES_PER_GRID, OVERFLOW_DAMAGE, PACER_FINAL_BONUS, PACER_MAX_SPEED,
                    PACER_SPEED_RANGE, RACE_MEETING, ROLES, SKILL_DRAFT_POOL,
                    SKILL_DRAFT_ROUNDS, TRACK)
-from .pacer import MID_PACE_RULE, PACER_STAGE_STARTS, PACER_TACTICS, SPRINT_PREPARATION_RULE
+from .pacer import (MID_PACE_RULE, OPENING_PACE_BONUS, PACER_PHASE_DELTAS,
+                    PACER_STAGE_STARTS, PACER_TACTICS, SPRINT_PREPARATION_RULE)
 from .labels import horse_label, horse_number
 
 
@@ -237,6 +238,9 @@ class Recorder:
                                       "supply": "one_copy_per_skill_separate_from_event_stock",
                                       "pacers_participate": False},
                       "pacer_tactics": PACER_TACTICS, "pacer_stage_starts": PACER_STAGE_STARTS,
+                      "pacer_opening_bonus": OPENING_PACE_BONUS,
+                      "pacer_phase_deltas": PACER_PHASE_DELTAS,
+                      "pacer_effective_baseline": "stage_or_finish + opening_bonus + style_phase_delta",
                       "pacer_mid_pace": MID_PACE_RULE,
                       "pacer_sprint_preparation": SPRINT_PREPARATION_RULE,
                       "pacer_tactic_variation": [-1, 0, 1],

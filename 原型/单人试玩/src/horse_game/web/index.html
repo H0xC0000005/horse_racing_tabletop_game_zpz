@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light">
   <title>荃湾竞马场 · 单人试玩</title>
   <link rel="stylesheet" href="/style.css">
+  <script src="/help.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -21,6 +22,7 @@
       <button id="export-log" type="button" disabled>导出操作日志</button>
       <button id="import-save" type="button" data-game-control="ready">导入存档</button>
       <input id="save-file" type="file" data-game-control="ready" accept="application/json,.json" hidden>
+      <label class="guidance-toggle"><input id="show-guidance" type="checkbox" checked> 显示引导</label>
       <button id="show-rules" type="button">规则帮助</button>
     </div>
   </header>
@@ -29,7 +31,10 @@
     <section class="panel stage-panel" aria-labelledby="phase-heading">
       <ol id="phase-steps" class="steps" aria-label="比赛步骤"></ol>
       <div>
-        <h2 id="phase-heading">正在读取比赛</h2>
+        <div class="help-heading">
+          <h2 id="phase-heading">正在读取比赛</h2>
+          <button id="phase-hint" class="hint-trigger" type="button" hidden>?</button>
+        </div>
         <p id="phase-guide" class="muted"></p>
       </div>
       <p id="feedback" class="feedback" role="status" aria-live="polite" hidden></p>
@@ -69,7 +74,10 @@
       </div>
       <div class="race-heading">
         <div>
-          <p id="race-distance" class="race-distance"></p>
+          <div class="help-heading">
+            <p id="race-distance" class="race-distance"></p>
+            <button class="hint-trigger" type="button" data-help-topic="movement" hidden>?</button>
+          </div>
           <p id="race-caption" class="muted"></p>
           <ul id="curve-bands" class="curve-bands" aria-label="当前弯道各区骰数" hidden></ul>
         </div>
@@ -79,7 +87,9 @@
         <div id="board" class="board"></div>
       </div>
       <ul id="board-position-legend" class="board-position-legend" aria-label="棋盘位置图例" hidden>
-        <li><span class="position-swatch position-swatch-ghost" aria-hidden="true"></span>虚标：轮初</li>
+        <li><span class="position-swatch position-swatch-ghost" aria-hidden="true"></span>虚标：轮初
+          <button class="hint-trigger" type="button" data-help-topic="snapshot" hidden>?</button>
+        </li>
         <li><span class="position-swatch" aria-hidden="true"></span>实标：当前</li>
       </ul>
       <div id="tactic-legend" class="tactic-legend" hidden>
@@ -95,7 +105,10 @@
 
     <section id="pile-panel" class="panel" aria-labelledby="pile-heading" hidden>
       <div class="pile-overview">
-        <h2 id="pile-heading">我的牌库</h2>
+        <div class="help-heading">
+          <h2 id="pile-heading">我的牌库</h2>
+          <button class="hint-trigger" type="button" data-help-topic="piles" hidden>?</button>
+        </div>
         <p id="pile-counts" class="muted"></p>
         <label class="pile-detail-toggle">
           <input id="show-pile-details" type="checkbox" aria-controls="pile-details"> 详细
@@ -122,7 +135,10 @@
     </section>
 
     <section id="vouchers-panel" class="panel" aria-labelledby="vouchers-heading" hidden>
-      <h2 id="vouchers-heading">赛前凭证</h2>
+      <div class="help-heading">
+        <h2 id="vouchers-heading">赛前凭证</h2>
+        <button class="hint-trigger" type="button" data-help-topic="vouchers" hidden>?</button>
+      </div>
       <div id="vouchers" class="voucher-list"></div>
     </section>
 
@@ -172,26 +188,19 @@
     <ul id="training-skill-list" class="training-skill-list"></ul>
   </dialog>
 
-  <dialog id="rules">
+  <aside id="context-help" class="context-help" aria-labelledby="context-help-title" hidden>
+    <h2 id="context-help-title"></h2>
+    <p id="context-help-text"></p>
+    <button id="context-help-rules" class="context-help-rules" type="button">查看完整规则</button>
+  </aside>
+
+  <dialog id="rules" aria-labelledby="rules-heading">
     <div class="section-heading">
-      <h2>怎样跑完一场</h2>
-      <form method="dialog"><button>关闭</button></form>
+      <h2 id="rules-heading">试玩常见问题</h2>
+      <form method="dialog"><button autofocus>关闭</button></form>
     </div>
-    <ol class="help-list">
-      <li><strong>养成。</strong> 每次看一件事件并选一项，共四件。学习选项里也要确定技能。</li>
-      <li><strong>竞技场选技。</strong> 养成后进行三轮二选一，每轮展示两张未出现过的技能。技能池有 22 种黄技和 14 种蓝技。三张所选技能直接洗入你的牌组，之后抽 8 张起手牌。</li>
-      <li><strong>固有凭证。</strong> 新局的固有技能从凭证取得。翻牌后、承诺前可兑换一次，随机洗入当前抽牌堆，之后按普通方式抽牌和出牌。若需要保留学习技能在牌堆顶，可以先兑换固有。</li>
-      <li><strong>盖牌、规划。</strong> 你先盖候选牌，轮到自己后再决定执行哪些。盖了却放弃的牌也可能产生基础骰。执行的普通速度合成一段前进，换线排在它之前或之后。</li>
-      <li><strong>技能位置条件。</strong> 位置触发看轮初，行动占位看当前。需要未行动的目标时，以当下的行动状态为准。</li>
-      <li><strong>读棋盘。</strong> 一匹马占同道前后两格。往前被挡会停在前马身后，风险照付。换线逐道检查两格马身。</li>
-      <li><strong>起跑并道。</strong> 前三轮可用起跑道给予的内移额度，每轮最多 4 道。每并 2 道从前进中扣 1 格，向上取整，付不起就不能并道。并道排在所有动作之后，检查占位，不占执行牌位或加骰。承诺后即扣费和额度，余下额度在第三轮场地结算后到期。</li>
-      <li><strong>存耐。</strong> 存耐牌原地回复耐力，和速度牌同出时照常前进。每多搭一张其他执行牌，回复少 1 点，最低为零。另一张存耐也算。根性、凭证和起跑并道不计牌数。</li>
-      <li><strong>承诺并结算。</strong> 准备好耐力和临耐后掷行动骰。4、5、6 都是命中。未承接的每次命中给 3 点妨害，沿预排路线倒着扣，整段换线用 2 点，前进每格用 1 点。</li>
-      <li><strong>省耐跟跑。</strong> 轮初同道最近前马与自己的马身之间至多空 2 格（1 马身），即可满足位置条件；等价于马鼻相差 2–4 格。前马待行动或已行动都按轮初位置判断。本轮须执行普通速度牌，全轮留在本道（技能换线和起跑并道也算换道），根性投入为零。基础骰按少计一张计费执行牌计算，再减至多 1 颗剩余的牌面额外骰。</li>
-      <li><strong>使用根性。</strong> 可选一匹已行动并提供参照的轮初前马，按每点根性加 1 格借势。第 15–18 轮还可以独立冲刺，执行普通速度时花 2 或 4 点加 1 或 2 格。省耐、借势和独立冲刺一轮只选一种。</li>
-      <li><strong>场地、补牌。</strong> 全员行动后处理弯道与烂地。弯道按最后跑线共同失位。沾上的烂地在下轮给高速牌加骰。</li>
-      <li><strong>冲线。</strong> 第十八轮照常跑完，场地处理后的最终相对位置决定名次，并排记并列。</li>
-    </ol>
+    <nav id="rules-index" class="rules-index" aria-label="常见问题目录" hidden></nav>
+    <div id="rules-topics" class="rules-topics"></div>
   </dialog>
 </body>
 </html>

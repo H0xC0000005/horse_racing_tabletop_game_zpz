@@ -134,8 +134,8 @@ class PrototypeTests(unittest.TestCase):
         class Middle:
             def randint(self, low, high):
                 return {(-1, 1): 0, (1, 2): 1}[low, high]
-        for style, r, expected, advance in (("close", 16, True, 14), ("stalk", 16, True, 13),
-                                           ("close", 18, False, 18), ("front", 16, False, 12)):
+        for style, r, expected, advance in (("close", 16, True, 15), ("stalk", 16, True, 13),
+                                           ("close", 18, False, 19), ("front", 16, False, 12)):
             with self.subTest(style=style, round=r):
                 horse = make_horse("p1", "big", False, random.Random(1))
                 horse.update(x=100, lane=2, pacer=True, style=style)
@@ -305,6 +305,9 @@ class PrototypeTests(unittest.TestCase):
                              entries[0]["rules"]["recover_other_card_decay"])
             self.assertEqual(2, entries[0]["rules"]["opening_shift"]["lanes_per_forward_cost"])
             self.assertEqual([12, 14, 16, 18], entries[0]["rules"]["pacer_tactics"]["close"]["finish"])
+            self.assertEqual({"1": 2, "2": 1}, entries[0]["rules"]["pacer_opening_bonus"])
+            self.assertTrue(all(sum(deltas.values()) == 0
+                                for deltas in entries[0]["rules"]["pacer_phase_deltas"].values()))
             selection = entries[-1]["selection"]
             self.assertEqual("skill_draft", selection["kind"])
             self.assertEqual(offer["step"], selection["step"])
@@ -313,7 +316,11 @@ class PrototypeTests(unittest.TestCase):
             self.assertEqual(picked, selection["skill"])
             self.assertEqual([picked], selection["selected_after"])
             with urlopen(url) as response:
-                self.assertIn(b"app.js", response.read())
+                document = response.read()
+                self.assertLess(document.index(b"/help.js"), document.index(b"/app.js"))
+            with urlopen(url + "/help.js") as response:
+                self.assertIn("javascript", response.headers["Content-Type"])
+                self.assertIn(b"HorseHelp", response.read())
         finally:
             server.shutdown()
             server.server_close()

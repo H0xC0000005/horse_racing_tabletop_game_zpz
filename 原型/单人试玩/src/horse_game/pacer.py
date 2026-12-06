@@ -1,9 +1,10 @@
 """Lightweight race moves for the horses that form the pack.
 
-Each tactic has its own pace and builds speed along the final straight, with
-one square of variation either way each round. Rounds 7–14 may cost an
-additional square. Mud costs one square. Practice modes can nudge the pace
-by one using the player's public position and recent advance.
+Each tactic has its own pace, including a transfer between the opening and
+final straight. All pacers get a shared opening boost. Pace can vary by one
+square either way each round, and rounds 7–14 may cost an additional square.
+Mud costs one square. Practice modes can nudge the pace by one using the
+player's public position and recent advance.
 When blocked or on a bend, a pacer looks for a lane change before or after
 its advance. On the final straight, the search may include a second lane.
 It prefers more actual advance, then the inside on a bend or the side
@@ -23,6 +24,13 @@ from .opening import opening_shift_cost, opening_shift_direction, opening_shift_
 
 
 PACER_STAGE_STARTS = (1, 6, 7, 12, 15)
+OPENING_PACE_BONUS = {1: 2, 2: 1}
+PACER_PHASE_DELTAS = {
+    "escape": {2: 1, 4: 1, 15: -1, 17: -1},
+    "front": {},
+    "stalk": {2: -1, 4: -1, 15: 1, 17: 1},
+    "close": {1: -1, 2: -1, 4: -1, 5: -1, 15: 1, 16: 1, 17: 1, 18: 1},
+}
 PACER_TACTICS = {
     "escape": {
         "label": "逃",
@@ -74,11 +82,14 @@ RED_PACER_EFFECTS = {
 }
 
 
-def _baseline(tactic, round_number):
+def _baseline(style, round_number):
+    tactic = PACER_TACTICS[style]
     finish_start = PACER_STAGE_STARTS[-1]
     if round_number >= finish_start:
-        return tactic["finish"][min(round_number - finish_start, len(tactic["finish"]) - 1)]
-    return tactic["stages"][bisect_right(PACER_STAGE_STARTS, round_number) - 1]
+        pace = tactic["finish"][min(round_number - finish_start, len(tactic["finish"]) - 1)]
+    else:
+        pace = tactic["stages"][bisect_right(PACER_STAGE_STARTS, round_number) - 1]
+    return pace + OPENING_PACE_BONUS.get(round_number, 0) + PACER_PHASE_DELTAS[style].get(round_number, 0)
 
 
 def _toward_pace(speed, average):
@@ -226,9 +237,11 @@ def resolve_pacer(horses, pid, context, rng, mode="normal", human_id="p0", human
     mud = horse["mud"]
     style = horse.get("style")
     tactic = PACER_TACTICS.get(style)
+    opening_bonus = OPENING_PACE_BONUS.get(round_number, 0)
+    phase_delta = PACER_PHASE_DELTAS.get(style, {}).get(round_number, 0)
     mid_pace_drop = 0
     if tactic:
-        baseline = _baseline(tactic, round_number)
+        baseline = _baseline(style, round_number)
         base = baseline + rng.randint(-1, 1)
         if round_number in MID_PACE_RULE["rounds"]:
             mid_roll = rng.randint(1, MID_PACE_RULE["die_sides"])
@@ -236,8 +249,8 @@ def resolve_pacer(horses, pid, context, rng, mode="normal", human_id="p0", human
                 mid_pace_drop = MID_PACE_RULE["speed_loss"]
         speed_cap = baseline + (1 if mode == "normal" else 2)
     else:
-        base = rng.randint(*PACER_SPEED_RANGE) + PACER_FINAL_BONUS * int(round_number >= 15)
-        speed_cap = PACER_MAX_SPEED
+        base = rng.randint(*PACER_SPEED_RANGE) + PACER_FINAL_BONUS * int(round_number >= 15) + opening_bonus
+        speed_cap = PACER_MAX_SPEED + opening_bonus
     adjustment = 0
     if mode != "normal":
         adjustment = _practice_adjustment(mode, horse, horses.get(human_id), base, human_average)
@@ -257,7 +270,7 @@ def resolve_pacer(horses, pid, context, rng, mode="normal", human_id="p0", human
         and (round_number in SPRINT_PREPARATION_RULE["bend_rounds"] if on_bend
              else round_number in SPRINT_PREPARATION_RULE["rounds"])
     )
-    next_baseline = _baseline(tactic, round_number + 1) if may_prepare else 0
+    next_baseline = _baseline(style, round_number + 1) if may_prepare else 0
     final_straight = (
         tactic is not None and not on_bend and round_number in SPRINT_PREPARATION_RULE["straight_search_rounds"]
     )
@@ -305,6 +318,10 @@ def resolve_pacer(horses, pid, context, rng, mode="normal", human_id="p0", human
     reasons = []
     red_losses = _red_losses(choice, x, speed - opening_cost, cells)
     red_forward_loss = sum(loss["forward_loss"] for loss in red_losses.values())
+    if opening_bonus:
+        reasons.append(f"公共出闸配速加 {opening_bonus} 格")
+    if phase_delta:
+        reasons.append(f"跑法配速 {'加' if phase_delta > 0 else '减'} {abs(phase_delta)} 格")
     if mid_pace_drop:
         reasons.append(f"中盘降速 {mid_pace_drop} 格")
     if mud:
@@ -334,6 +351,7 @@ def resolve_pacer(horses, pid, context, rng, mode="normal", human_id="p0", human
             "x": end_x, "lane": end_lane, "forward": choice["forward"], "retreat": 0,
             "net": net, "q": reference, "overflow": 0, "penalties": [],
             "declared_speed": speed, "style": style, "sprint_preparation": sprint_preparation,
+            "opening_bonus": opening_bonus, "phase_delta": phase_delta,
             "mid_pace_drop": mid_pace_drop, "lane_search_range": lane_search_range,
             "lane_change_steps": choice["steps"],
             "advance_lane": choice["advance_lane"], "red_effects": red_losses,

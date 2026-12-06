@@ -45,15 +45,15 @@ class OpeningPacerTests(unittest.TestCase):
         for start, direction, ending_lanes in ((12, -1, [8, 4, 2]), (1, 1, [5, 9, 11])):
             with self.subTest(start=start):
                 horse = pacer_at(start, **merge_credit(direction))
-                for round_number, lane, spent, remaining, forward, end_x in zip(
-                    (1, 2, 3), ending_lanes, (4, 4, 2), (6, 2, 0), (6, 6, 7), (26, 32, 39),
+                for round_number, lane, spent, remaining, forward, end_x, cost in zip(
+                    (1, 2, 3), ending_lanes, (4, 4, 2), (6, 2, 0), (8, 8, 7), (28, 36, 43), (2, 2, 1),
                 ):
                     horse["acted"] = False
                     result = self.resolve(horse, round_number)
                     actual = result["actual"]
                     self.assertEqual(forward, actual["forward"])
                     self.assertEqual(end_x, actual["x"])
-                    self.assertEqual(8 - forward, actual["opening_shift_cost"])
+                    self.assertEqual(cost, actual["opening_shift_cost"])
                     self.assertEqual(lane, actual["lane"])
                     self.assertEqual(spent, actual["opening_shift_spent"])
                     self.assertEqual(remaining, actual["opening_shift_remaining"])
@@ -62,10 +62,10 @@ class OpeningPacerTests(unittest.TestCase):
 
     def test_inward_merge_stops_before_a_blocking_horse_on_the_path(self):
         horse = pacer_at(12, **merge_credit(-1))
-        blocker = horse_at("blocking", 27, 9)
+        blocker = horse_at("blocking", 29, 9)
         result = self.resolve(horse, 1, blocker)
         actual = result["actual"]
-        self.assertEqual((27, 10), (actual["x"], actual["lane"]))
+        self.assertEqual((29, 10), (actual["x"], actual["lane"]))
         self.assertEqual(12, actual["advance_lane"])
         self.assertEqual(2, actual["opening_shift_spent"])
         self.assertEqual(8, horse["opening_shift_remaining"])
@@ -85,7 +85,7 @@ class OpeningPacerTests(unittest.TestCase):
         neighbor = horse_at("other", 20, 11)
         result = self.resolve(horse, 1, neighbor)
         actual = result["actual"]
-        self.assertEqual((4, 12, 7), (actual["forward"], actual["advance_lane"], actual["lane"]))
+        self.assertEqual((6, 12, 7), (actual["forward"], actual["advance_lane"], actual["lane"]))
         self.assertEqual(4, actual["opening_shift_spent"])
         self.assertEqual(2, actual["red_forward_loss"])
         self.assertIn("前进后换邻道", result["log"][0])

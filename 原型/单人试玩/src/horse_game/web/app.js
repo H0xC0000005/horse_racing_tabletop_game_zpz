@@ -84,6 +84,296 @@ let previewController = null;
 let previewIsCurrent = false;
 let previewEpoch = 0;
 
+const guidancePreference = "horse-game.show-guidance";
+const phaseHelpTopics = {
+  setup: "training", training: "training", skill_draft: "draft", cover: "planning",
+  plan: "planning", cleanup: "penalty", discard: "piles", round_end: "terrain", finished: "win",
+};
+let guidanceEnabled = true;
+let activeHelp = null;
+let hoveredHelpTrigger = null;
+let helpPopupHovered = false;
+let dismissedHelpTrigger = null;
+let helpCloseTimer;
+let helpObserver;
+let rulesReturnFocus;
+
+function helpTopics() {
+  return list(globalThis.HorseHelp?.topics);
+}
+
+function helpTopic(id) {
+  return helpTopics().find((topic) => topic.id === id);
+}
+
+function configureHelpTrigger(trigger, id) {
+  if (!trigger) return;
+  const topic = helpTopic(id);
+  if (activeHelp?.trigger === trigger && trigger.dataset.helpTopic !== id) closeContextHelp();
+  trigger.hidden = !topic;
+  if (!topic) {
+    delete trigger.dataset.helpTopic;
+    return;
+  }
+  trigger.dataset.helpTopic = id;
+  trigger.setAttribute("aria-label", "查看引导：" + topic.title);
+  trigger.setAttribute("aria-controls", "context-help");
+  trigger.setAttribute("aria-expanded", String(activeHelp?.trigger === trigger));
+}
+
+function withHelp(element, topicId) {
+  if (!helpTopic(topicId)) return element;
+  const wrap = make("div", undefined, "help-heading");
+  const trigger = make("button", "?", "hint-trigger");
+  trigger.type = "button";
+  configureHelpTrigger(trigger, topicId);
+  wrap.append(element, trigger);
+  return wrap;
+}
+
+function helpPopupPosition(anchor, popup, viewport, controls) {
+  const gap = 8;
+  const edge = 8;
+  const avoid = [anchor, ...controls];
+  const candidates = [
+    [anchor.right + gap, anchor.top], [anchor.left - gap - popup.width, anchor.top],
+    [anchor.left, anchor.bottom + gap], [anchor.left, anchor.top - gap - popup.height],
+  ];
+  let best = null;
+  for (const [rawLeft, rawTop] of candidates) {
+    const left = Math.max(edge, Math.min(rawLeft, viewport.width - popup.width - edge));
+    const top = Math.max(edge, Math.min(rawTop, viewport.height - popup.height - edge));
+    const overlap = avoid.reduce((total, rect) => (
+      total + Math.max(0, Math.min(left + popup.width, rect.right) - Math.max(left, rect.left))
+        * Math.max(0, Math.min(top + popup.height, rect.bottom) - Math.max(top, rect.top))
+    ), 0);
+    const displacement = Math.abs(left - rawLeft) + Math.abs(top - rawTop);
+    if (!best || overlap < best.overlap || (overlap === best.overlap && displacement < best.displacement)) {
+      best = { left, top, overlap, displacement };
+    }
+  }
+  return best;
+}
+
+function positionContextHelp() {
+  if (!activeHelp) return;
+  const { trigger } = activeHelp;
+  if (!trigger.isConnected || !trigger.getClientRects().length) {
+    closeContextHelp();
+    return;
+  }
+  const viewport = { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight };
+  const anchor = trigger.getBoundingClientRect();
+  if (anchor.bottom <= 0 || anchor.top >= viewport.height || anchor.right <= 0 || anchor.left >= viewport.width) {
+    closeContextHelp();
+    return;
+  }
+  const panel = byId("context-help");
+  const controls = [...document.querySelectorAll("button.primary")]
+    .map((button) => button.getBoundingClientRect()).filter((rect) => rect.width && rect.height);
+  const spot = helpPopupPosition(anchor, { width: panel.offsetWidth, height: panel.offsetHeight }, viewport, controls);
+  panel.style.left = spot.left + "px";
+  panel.style.top = spot.top + "px";
+}
+
+function closeContextHelp(restoreFocus = false) {
+  if (!activeHelp) return;
+  const trigger = activeHelp.trigger;
+  activeHelp = null;
+  helpPopupHovered = false;
+  clearTimeout(helpCloseTimer);
+  helpObserver?.disconnect();
+  byId("context-help").hidden = true;
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.removeAttribute("aria-describedby");
+  delete trigger.dataset.pinned;
+  if (restoreFocus && trigger.isConnected) {
+    dismissedHelpTrigger = trigger;
+    trigger.focus({ preventScroll: true });
+  }
+}
+
+function openContextHelp(trigger, pinned = false) {
+  if (!guidanceEnabled || !trigger?.dataset.helpTopic || trigger.hidden) return;
+  if (!pinned && (trigger === dismissedHelpTrigger || (activeHelp?.pinned && activeHelp.trigger !== trigger))) return;
+  clearTimeout(helpCloseTimer);
+  if (activeHelp?.trigger === trigger && !pinned) return;
+  const topic = helpTopic(trigger.dataset.helpTopic);
+  if (!topic) return;
+  closeContextHelp();
+  if (pinned) dismissedHelpTrigger = null;
+  activeHelp = { trigger, topic, pinned };
+  trigger.setAttribute("aria-expanded", "true");
+  trigger.setAttribute("aria-describedby", "context-help-text");
+  if (pinned) trigger.dataset.pinned = "true";
+  byId("context-help-title").textContent = topic.title;
+  byId("context-help-text").textContent = topic.summary;
+  byId("context-help").hidden = false;
+  helpObserver?.observe(document.querySelector("main"), { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
+  positionContextHelp();
+}
+
+function queueContextHelpClose() {
+  clearTimeout(helpCloseTimer);
+  if (!activeHelp || activeHelp.pinned) return;
+  helpCloseTimer = setTimeout(() => {
+    if (!activeHelp || activeHelp.pinned) return;
+    const anchor = activeHelp.trigger;
+    const focused = document.activeElement;
+    if (hoveredHelpTrigger !== anchor && !helpPopupHovered && focused !== anchor && !byId("context-help").contains(focused)) {
+      closeContextHelp();
+    }
+  }, 160);
+}
+
+function setGuidance(enabled) {
+  guidanceEnabled = enabled;
+  byId("show-guidance").checked = guidanceEnabled;
+  document.body.classList.toggle("guidance-disabled", !guidanceEnabled);
+  if (!guidanceEnabled) closeContextHelp();
+}
+
+function buildRulesHelp() {
+  const groups = new Map();
+  for (const topic of helpTopics()) {
+    const group = topic.group || "比赛规则";
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(topic);
+  }
+  const index = byId("rules-index");
+  const content = byId("rules-topics");
+  for (const [position, [name, topics]] of [...groups].entries()) {
+    const section = make("section", undefined, "rules-group");
+    const heading = make("h3", name);
+    heading.id = "rules-group-" + position;
+    heading.tabIndex = -1;
+    const link = make("a", name);
+    link.href = "#" + heading.id;
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      heading.scrollIntoView({ block: "start" });
+      heading.focus({ preventScroll: true });
+    });
+    index.append(link);
+    section.append(heading);
+    for (const topic of topics) {
+      const details = make("details");
+      details.id = "rule-" + topic.id;
+      details.append(make("summary", topic.title));
+      const paragraphs = list(topic.paragraphs);
+      for (const paragraph of paragraphs.length ? paragraphs : [topic.summary]) {
+        details.append(make("p", paragraph));
+      }
+      section.append(details);
+    }
+    content.append(section);
+  }
+  index.hidden = groups.size < 2;
+  if (!groups.size) content.append(make("p", "暂时无法读取规则说明。", "muted"));
+}
+
+function openRules(topicId = null) {
+  rulesReturnFocus = topicId ? activeHelp?.trigger : null;
+  closeContextHelp();
+  const dialog = byId("rules");
+  dialog.showModal();
+  const details = topicId ? byId("rule-" + topicId) : null;
+  if (!details) {
+    dialog.scrollTop = 0;
+    return;
+  }
+  details.open = true;
+  details.scrollIntoView({ block: "start" });
+  details.querySelector("summary").focus({ preventScroll: true });
+}
+
+function initHelp() {
+  let enabled = true;
+  try {
+    enabled = localStorage.getItem(guidancePreference) !== "off";
+  } catch {
+    // Guidance is available for this page even if storage is blocked.
+  }
+  setGuidance(enabled);
+  const popup = byId("context-help");
+  helpObserver = new MutationObserver(positionContextHelp);
+  for (const trigger of document.querySelectorAll("button[data-help-topic]")) {
+    configureHelpTrigger(trigger, trigger.dataset.helpTopic);
+  }
+  buildRulesHelp();
+  byId("show-guidance").addEventListener("change", (event) => {
+    setGuidance(event.target.checked);
+    try {
+      localStorage.setItem(guidancePreference, guidanceEnabled ? "on" : "off");
+    } catch {
+      // The current preference remains active until the page is left.
+    }
+  });
+  byId("show-rules").addEventListener("click", () => openRules());
+  byId("context-help-rules").addEventListener("click", () => {
+    if (activeHelp) openRules(activeHelp.topic.id);
+  });
+  byId("rules").addEventListener("close", () => {
+    if (rulesReturnFocus?.isConnected && guidanceEnabled) {
+      dismissedHelpTrigger = rulesReturnFocus;
+      rulesReturnFocus.focus({ preventScroll: true });
+    }
+    rulesReturnFocus = null;
+  });
+  document.addEventListener("pointerover", (event) => {
+    if (event.pointerType === "touch") return;
+    const trigger = event.target.closest?.("button[data-help-topic]");
+    if (!trigger || event.relatedTarget?.closest?.("button[data-help-topic]") === trigger) return;
+    hoveredHelpTrigger = trigger;
+    openContextHelp(trigger);
+  });
+  document.addEventListener("pointerout", (event) => {
+    const trigger = hoveredHelpTrigger;
+    if (!trigger || event.target.closest?.("button[data-help-topic]") !== trigger
+      || event.relatedTarget?.closest?.("button[data-help-topic]") === trigger) return;
+    hoveredHelpTrigger = null;
+    if (dismissedHelpTrigger === trigger && document.activeElement !== trigger) dismissedHelpTrigger = null;
+    queueContextHelpClose();
+  });
+  popup.addEventListener("pointerenter", () => {
+    helpPopupHovered = true;
+    clearTimeout(helpCloseTimer);
+  });
+  popup.addEventListener("pointerleave", () => {
+    helpPopupHovered = false;
+    queueContextHelpClose();
+  });
+  document.addEventListener("focusin", (event) => {
+    openContextHelp(event.target.closest?.("button[data-help-topic]"));
+  });
+  document.addEventListener("focusout", (event) => {
+    if (event.target === dismissedHelpTrigger) dismissedHelpTrigger = null;
+    queueContextHelpClose();
+  });
+  document.addEventListener("click", (event) => {
+    const trigger = event.target.closest?.("button[data-help-topic]");
+    if (trigger) {
+      if (activeHelp?.trigger === trigger && activeHelp.pinned) {
+        dismissedHelpTrigger = trigger;
+        closeContextHelp();
+      } else {
+        openContextHelp(trigger, true);
+        if (event.detail === 0 && activeHelp?.trigger === trigger) byId("context-help-rules").focus({ preventScroll: true });
+      }
+    } else if (!popup.contains(event.target)) {
+      closeContextHelp();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !activeHelp) return;
+    event.preventDefault();
+    dismissedHelpTrigger = activeHelp.trigger;
+    closeContextHelp(popup.contains(document.activeElement));
+  });
+  window.addEventListener("resize", positionContextHelp);
+  document.addEventListener("scroll", positionContextHelp, true);
+}
+
 function newDraft() {
   return {
     picks: new Set(), moves: new Map(), moveOrder: [], targets: {},
@@ -286,6 +576,7 @@ function drawStage() {
   const progress = state?.round > 0 && !["setup", "training", "skill_draft"].includes(phase) ? "第 " + state.round + "／18 轮 · " : "";
   byId("phase-heading").textContent = label ? progress + label : "正在读取比赛";
   byId("phase-guide").textContent = guides[phase] || "";
+  configureHelpTrigger(byId("phase-hint"), phaseHelpTopics[phase]);
 }
 
 function updateSetup() {
@@ -720,7 +1011,8 @@ function horseDetail(horse, index) {
     tile.append(make("p", "借势参照 " + number(horse.q) + " 格"));
   } else {
     const resources = remainingResources(horse);
-    tile.append(make("p", "剩余耐力 " + resources.stamina + "／" + resources.staminaMax + " · 剩余根性 " + resources.guts + "／" + resources.gutsMax));
+    const resourceLabel = make("p", "剩余耐力 " + resources.stamina + "／" + resources.staminaMax + " · 剩余根性 " + resources.guts + "／" + resources.gutsMax);
+    tile.append(id === humanId() ? withHelp(resourceLabel, "endurance") : resourceLabel);
   }
   const details = [
     !horse.pacer && horse.covered_count !== undefined ? "已盖 " + horse.covered_count + " 张" : "",
@@ -1253,7 +1545,7 @@ function drawPlanFields() {
   out.replaceChildren();
   if (laneCards.length) {
     const lanes = make("div");
-    lanes.append(make("h3", "换线顺序"));
+    lanes.append(withHelp(make("h3", "换线顺序"), "lane"));
     for (const [index, uid] of draft.moveOrder.entries()) {
       const card = current.get(uid);
       const move = draft.moves.get(uid);
@@ -1326,7 +1618,7 @@ function drawRootFields() {
   const hasSpeed = selectedCards().some((card) => cardKind(card) === "speed");
   const independent = draft.rootMode === "independent";
   const independentMax = hasSpeed ? number(current?.independent_root_max) : 0;
-  const head = make("h3", "根性与省耐");
+  const head = withHelp(make("h3", "根性与省耐"), "guts");
   const fields = make("div", undefined, "choice-row");
   if (state.round >= 15 && state.round <= 18) {
     const modes = [
@@ -1397,7 +1689,7 @@ function drawRootFields() {
   const saveGuide = make("p", explanation, "muted");
   saveGuide.id = "save-guide";
   save.setAttribute("aria-describedby", saveGuide.id);
-  elem.replaceChildren(head, fields, saveLabel, saveGuide);
+  elem.replaceChildren(head, fields, withHelp(saveLabel, "saving"), saveGuide);
 }
 
 function openingShiftLimit(current) {
@@ -1429,7 +1721,7 @@ function drawOpeningShiftFields() {
     schedulePreview();
   });
   elem.replaceChildren(
-    make("h3", "起跑并道"),
+    withHelp(make("h3", "起跑并道"), "opening"),
     make("p", "剩 " + remaining + "／" + number(horse.opening_shift_initial, remaining) + " 道。可分轮使用，第三轮结束时到期。", "muted"),
     field("末置并道", control),
     make("p", "每并 2 道扣 1 格前进，向上取整。不占执行牌位，也不加骰。前进不足以支付时不能并道。", "muted"),
@@ -1619,7 +1911,12 @@ function drawPreview() {
   const out = byId("plan-preview");
   if (!out) return;
   out.setAttribute("aria-busy", String(!previewIsCurrent));
-  out.replaceChildren(make("h3", "掷骰前预览"));
+  const heading = out.firstElementChild;
+  if (heading?.classList.contains("help-heading")) {
+    while (out.lastElementChild !== heading) out.lastElementChild.remove();
+  } else {
+    out.replaceChildren(withHelp(make("h3", "掷骰前预览"), "penalty"));
+  }
   const commit = byId("commit-plan");
   if (commit) gameControl(commit, !(previewIsCurrent && preview?.valid && previewPlan));
   if (!previewIsCurrent || !preview) {
@@ -1643,7 +1940,15 @@ function drawPreview() {
     ["清除临耐命中", preview.cleared_tolerance_hits || null],
     ["承诺消耗并道额度", preview.opening_shift_spent || null],
   ]) {
-    if (value !== undefined && value !== null && typeof value !== "object") fields.append(make("dt", label), make("dd", value));
+    if (value !== undefined && value !== null && typeof value !== "object") {
+      const caption = make("dt");
+      if (label === "实际可回复耐力" && helpTopic("recovery")) {
+        caption.append(withHelp(make("span", label), "recovery"));
+      } else {
+        caption.textContent = label;
+      }
+      fields.append(caption, make("dd", value));
+    }
   }
   out.append(fields);
   const end = routePoint(preview.end);
@@ -1806,8 +2111,8 @@ byId("save-file").addEventListener("change", async (event) => {
     notice("无法读取这个存档。请选择试玩界面导出的 JSON 文件。");
   }
 });
-byId("show-rules").addEventListener("click", () => byId("rules").showModal());
 byId("show-pile-details").addEventListener("change", drawPiles);
+initHelp();
 
 api().then((response) => {
   if (response.state) adopt(response.state);

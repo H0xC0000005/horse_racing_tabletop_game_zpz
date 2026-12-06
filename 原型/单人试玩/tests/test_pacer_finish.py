@@ -9,9 +9,9 @@ from horse_game.pacer import MID_PACE_RULE, PACER_STAGE_STARTS, resolve_pacer
 
 
 class FixedPace:
-    def __init__(self, *, variation=0, mid_roll=8, search_range=1):
+    def __init__(self, *, variation=0, mid_roll=8, search_range=1, legacy_roll=6):
         self.calls = []
-        self.rolls = {(-1, 1): variation, (1, 8): mid_roll, (1, 2): search_range, (5, 7): 6}
+        self.rolls = {(-1, 1): variation, (1, 8): mid_roll, (1, 2): search_range, (5, 7): legacy_roll}
 
     def randint(self, low, high):
         self.calls.append((low, high))
@@ -36,21 +36,28 @@ class PacerFinishTests(unittest.TestCase):
     def move(self, *args, **kwargs):
         return self.race(*args, **kwargs)["actual"]
 
-    def test_all_styles_gain_one_grid_per_round_from_round_seven(self):
+    def test_opening_boost_and_style_transfer_preserve_expected_full_race_totals(self):
         previous = {
-            "escape": ((8, 8, 6), (8, 10, 11, 12)),
-            "front": ((7, 8, 7), (9, 11, 12, 13)),
-            "stalk": ((6, 8, 7), (10, 12, 13, 15)),
-            "close": ((5, 7, 8), (11, 13, 15, 17)),
+            "escape": ((8, 8, 9, 7), (9, 11, 12, 13)),
+            "front": ((7, 8, 9, 8), (10, 12, 13, 14)),
+            "stalk": ((6, 8, 9, 8), (11, 13, 14, 16)),
+            "close": ((5, 7, 8, 9), (12, 14, 16, 18)),
+        }
+        changed = {
+            "escape": ((10, 10, 8, 9, 8), (8, 11, 11, 13), 2),
+            "front": ((9, 8, 7, 7, 7), (10, 12, 13, 14), 0),
+            "stalk": ((8, 6, 6, 5, 6), (12, 13, 15, 16), -2),
+            "close": ((6, 5, 5, 4, 4), (13, 15, 17, 19), -4),
         }
         self.assertEqual((1, 6, 7, 12, 15), PACER_STAGE_STARTS)
         for style, (stages, finish) in previous.items():
-            early, mid, bend = stages
-            old_paces = [early] * 5 + [mid] * 6 + [bend] * 3 + list(finish)
-            total = 0
-            for number, old_baseline in enumerate(old_paces, 1):
+            early, sixth, mid, bend = stages
+            opening, last_four, moved = changed[style]
+            middle = [sixth] + [mid] * 5 + [bend] * 3
+            expected = [*opening, *middle, *last_four]
+            observed = []
+            for number, baseline in enumerate(expected, 1):
                 with self.subTest(style=style, round=number):
-                    baseline = old_baseline + int(number >= 7)
                     horse = runner("p1", 20, 5, pacer=True, style=style)
                     human = runner("p0", 200, 12, human=True)
                     rng = FixedPace()
@@ -59,8 +66,10 @@ class PacerFinishTests(unittest.TestCase):
                     self.assertEqual(expected_calls, rng.calls)
                     self.assertEqual(baseline, result["declared_speed"])
                     self.assertEqual(baseline, result["forward"])
-                    total += result["declared_speed"]
-            self.assertEqual(sum(old_paces) + 12, total, style)
+                    observed.append(result["declared_speed"])
+            self.assertEqual(5 * early + sum(middle) + sum(finish) + 3, sum(observed), style)
+            self.assertEqual(moved, sum(observed[:5]) - 5 * early - 3, style)
+            self.assertEqual(-moved, sum(observed[-4:]) - sum(finish), style)
 
     def test_middle_eight_rounds_average_three_grids_less_in_both_modes(self):
         self.assertEqual(tuple(range(7, 15)), MID_PACE_RULE["rounds"])
@@ -83,16 +92,17 @@ class PacerFinishTests(unittest.TestCase):
                         total_decline += actual["mid_pace_drop"]
             self.assertEqual(3, total_decline / 8, mode)
 
-    def test_legacy_horses_keep_the_old_pace_and_adjacent_lane_search(self):
-        for number in (7, 18):
+    def test_legacy_horses_receive_only_the_shared_boost_and_keep_adjacent_lane_search(self):
+        for number, expected_speed in ((1, 9), (2, 8), (7, 7), (18, 8)):
             with self.subTest(round=number):
-                rng = FixedPace(search_range=2, mid_roll=1)
+                rng = FixedPace(search_range=2, mid_roll=1, legacy_roll=7)
                 horse = runner("p1", 20, 5, pacer=True)
                 ahead = runner("p2", 23, 5)
                 actual = self.move(horse, number, ahead, rng=rng)
                 self.assertEqual([(5, 7)], rng.calls)
                 self.assertEqual((0, 1, 1), (actual["mid_pace_drop"], actual["lane_search_range"], actual["lane_change_steps"]))
-                self.assertEqual(6 + int(number >= 15), actual["declared_speed"])
+                self.assertEqual(expected_speed, actual["declared_speed"])
+                self.assertEqual(0, actual["phase_delta"])
 
     def test_final_round_all_styles_can_search_two_lanes_on_either_side(self):
         for style, expected_lane in (("escape", 1), ("front", 1), ("stalk", 5), ("close", 5)):
@@ -152,7 +162,7 @@ class PacerFinishTests(unittest.TestCase):
                 self.assertFalse(actual["sprint_preparation"])
 
     def test_straight_preparation_uses_the_next_rounds_higher_pace(self):
-        for nose, prepared, landing_lane in ((48, True, 3), (49, False, 2)):
+        for nose, prepared, landing_lane in ((49, True, 3), (50, False, 2)):
             with self.subTest(nose=nose):
                 horse = runner("p1", 20, 2, pacer=True, style="stalk")
                 lead = runner("p2", nose, 2)
@@ -161,7 +171,7 @@ class PacerFinishTests(unittest.TestCase):
                 self.assertEqual((13, 2, landing_lane), (result["forward"], result["advance_lane"], result["lane"]))
 
     def test_late_styles_prepare_two_lanes_across_a_clear_intermediate_lane(self):
-        for style, speed, ahead in (("stalk", 13, 48), ("close", 14, 50)):
+        for style, speed, ahead in (("stalk", 13, 48), ("close", 15, 51)):
             for distance in (1, 2):
                 with self.subTest(style=style, search_range=distance):
                     horse = runner("p1", 20, 6, pacer=True, style=style)
@@ -177,9 +187,9 @@ class PacerFinishTests(unittest.TestCase):
     def test_merge_requires_clearance_at_the_paid_landing_point(self):
         horse = runner("p1", 20, 12, pacer=True, style="escape")
         setup_opening_shift(horse)
-        blocker = runner("p2", 26, 11)
+        blocker = runner("p2", 28, 11)
         actual = self.move(horse, 1, blocker)
-        self.assertEqual((28, 12, 8), (actual["x"], actual["lane"], actual["forward"]))
+        self.assertEqual((30, 12, 10), (actual["x"], actual["lane"], actual["forward"]))
         self.assertEqual((0, 0, 10), (
             actual["opening_shift_spent"], actual["opening_shift_cost"], actual["opening_shift_remaining"],
         ))
@@ -187,18 +197,18 @@ class PacerFinishTests(unittest.TestCase):
     def test_cheaper_partial_merge_rechecks_the_paid_route(self):
         horse = runner("p1", 20, 12, pacer=True, style="escape")
         setup_opening_shift(horse)
-        blocker = runner("p2", 26, 9)
+        blocker = runner("p2", 28, 9)
         actual = self.move(horse, 1, blocker)
-        self.assertEqual((27, 10, 7, 8), (actual["x"], actual["lane"], actual["forward"], actual["declared_speed"]))
+        self.assertEqual((29, 10, 9, 10), (actual["x"], actual["lane"], actual["forward"], actual["declared_speed"]))
         self.assertEqual((2, 1, 8), (
             actual["opening_shift_spent"], actual["opening_shift_cost"], actual["opening_shift_remaining"],
         ))
 
     def test_no_opening_merge_when_red_marks_remove_the_whole_allowance(self):
-        marks = [{"kind": kind, "round": 1, "source": "p0", "amount": 2} for kind in ("R02", "R03")]
+        marks = [{"kind": kind, "round": 3, "source": "p0", "amount": 2} for kind in ("R02", "R03")]
         horse = runner("p1", 20, 12, pacer=True, style="close", mud=True, statuses=marks)
         setup_opening_shift(horse)
-        actual = self.move(horse, 1)
+        actual = self.move(horse, 3)
         self.assertEqual((20, 12, 0), (actual["x"], actual["lane"], actual["forward"]))
         self.assertEqual((0, 0, 10), (
             actual["opening_shift_spent"], actual["opening_shift_cost"], actual["opening_shift_remaining"],

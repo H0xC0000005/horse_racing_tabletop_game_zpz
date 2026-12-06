@@ -48,11 +48,11 @@ def red_mark(kind, lane=None):
 
 
 class PacerRedSkillTests(unittest.TestCase):
-    def move_pacer(self, *marks, neighbors=(), style="escape"):
+    def move_pacer(self, *marks, neighbors=(), style="escape", variation=0):
         horse = runner("npc", x=10, pacer=True, style=style, statuses=list(marks))
         horses = {item["id"]: item for item in (horse, *neighbors)}
         context = {"snapshot": round_snapshot(horses), "round": 1, "track": {"curve": 0}}
-        rng = ScriptedDice(0)
+        rng = ScriptedDice(variation)
         result = resolve_pacer(horses, "npc", context, rng)
         self.assertEqual(rng.calls, [(-1, 1)])
         self.assertEqual(horse["statuses"], [])
@@ -63,33 +63,33 @@ class PacerRedSkillTests(unittest.TestCase):
 
     def test_r01_can_be_avoided_only_by_changing_the_advance_lane(self):
         alternate = self.move_pacer(red_mark("R01", 6))
-        self.assertEqual((8, 5, 5), tuple(alternate["actual"][key] for key in ("forward", "lane", "advance_lane")))
+        self.assertEqual((10, 5, 5), tuple(alternate["actual"][key] for key in ("forward", "lane", "advance_lane")))
         self.assertIn("避开近线施压", alternate["log"][0])
         self.assertEqual(alternate["actual"]["red_effects"], {})
 
         occupied = (runner("p1", x=10, lane=5), runner("p2", x=10, lane=7))
         after = self.move_pacer(red_mark("R01", 6), neighbors=occupied)
-        self.assertEqual((6, 5, 6), tuple(after["actual"][key] for key in ("forward", "lane", "advance_lane")))
+        self.assertEqual((8, 5, 6), tuple(after["actual"][key] for key in ("forward", "lane", "advance_lane")))
         self.assertIn("前进后换邻道", after["log"][0])
         self.assertEqual(after["actual"]["red_effects"]["R01"], {"allowance_loss": 2, "forward_loss": 2})
 
     def test_r02_and_r03_reduce_any_advance_on_pacers(self):
         far_player = runner(x=100, lane=12)
         ordinary = self.move_pacer(neighbors=(far_player,))["actual"]
-        self.assertEqual(8, ordinary["forward"])
+        self.assertEqual(10, ordinary["forward"])
         self.assertEqual(6, ordinary["advance_lane"])
         self.assertEqual({}, ordinary["red_effects"])
         for kind in ("R02", "R03"):
             with self.subTest(kind=kind):
                 marked = self.move_pacer(red_mark(kind, 2), neighbors=(far_player,))["actual"]
-                self.assertEqual(6, marked["forward"])
+                self.assertEqual(8, marked["forward"])
                 self.assertEqual(6, marked["advance_lane"])
                 self.assertEqual({kind: {"allowance_loss": 2, "forward_loss": 2}}, marked["red_effects"])
 
     def test_stacked_marks_cannot_make_pacer_move_backward(self):
         occupied = (runner("p1", x=10, lane=5), runner("p2", x=10, lane=7))
         actual = self.move_pacer(
-            red_mark("R01", 6), red_mark("R02"), red_mark("R03"), neighbors=occupied, style="close",
+            red_mark("R01", 6), red_mark("R02"), red_mark("R03"), neighbors=occupied, style="close", variation=-1,
         )["actual"]
         self.assertEqual(0, actual["forward"])
         self.assertEqual(10, actual["x"])
