@@ -1,0 +1,41 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>荃湾竞马场 · 自主测试</title><link rel="stylesheet" href="/board.css"><script defer src="/board.js"></script>
+<body><header><div class="wrap top"><span class="flag">♞</span><h1>荃湾竞马场 <small>自主测试观察席</small></h1><span class="status" id="phase">正在连接</span></div></header>
+<main class="wrap"><article class="intro"><div class="row"><strong id="label">首轮实验</strong><span id="progress"></span></div><progress id="meter"></progress><div id="note">正在读取本地记录</div><nav id="clips" aria-label="重点回放" style="flex-wrap:wrap;gap:5px 22px;font-size:13px;margin-top:8px" hidden></nav></article><div id="content" hidden>
+<article class="desk">
+<div class="row picks">
+<label>批次 <select id="batch" aria-label="选择观察批次"></select></label>
+<label>场次 <select id="fixture" aria-label="选择对照组"></select></label>
+<div id="variants" class="row" role="group" aria-label="选择规则"></div>
+<button id="newest">跟随最新</button>
+</div>
+<div id="protocol" hidden>
+<div class="row">
+  <button id="probe" title="选中本组指定观察的马"></button>
+  <div class="row" id="modes" role="group" aria-label="指定马的中段策略"></div>
+  <button id="before">回看第 7 轮</button>
+  <span id="rest"></span>
+</div>
+<div id="delta" hidden></div>
+</div>
+<div id="explain" style="margin-top:10px;color:#50655e"></div>
+<div id="branch" hidden style="margin-top:9px;padding:9px 12px;background:#fff3d6;border-left:3px solid #b57715"></div>
+<div id="example" style="margin-top:9px;padding:8px 10px;background:#faf5e7;border-radius:6px;font-size:13px" hidden>
+<button id="compare">让 10 号少走 1 格</button>　<span id="outcome"></span>
+</div>
+<div class="row trackhead"><strong id="stage"></strong><div id="condition"></div><button id="projection" hidden></button><div id="distance"></div></div>
+<div class="layout"><div class="left">
+<div id="grid" aria-label="十二道赛况"></div>
+<div class="key"><span>● 彩色为牌手</span><span>● 灰色为陪跑</span><span id="marks">◌ 轮初位置</span><span id="rail">向右前进 →</span></div>
+<div id="fold-hint" hidden></div>
+<div class="row controls"><button id="prev" title="上一轮">◀</button><button id="play">暂停</button><button id="next" title="下一轮">▶</button>
+<input type="range" id="time" min="0" max="18" value="0" aria-label="本场回放轮次">
+<select id="speed" aria-label="回放速度"><option value="2400">慢放</option><option value="1350" selected>常速</option><option value="500">快放</option></select></div>
+<div class="row" id="toggles"><span id="caption"></span><a id="permalink" style="color:#056251" target="_blank" rel="noopener">本轮链接 ↗</a><label><input id="ghost" type="checkbox" checked> 显示轮初</label></div>
+</div>
+<div class="leaders"><div class="ranks header"><b>名次</b><b>马号 · 马名</b><b>跑法</b><b>马鼻</b><b>耐 / 根</b></div><div id="pack"></div></div></div>
+<div id="detail"></div></article>
+<article id="duelStats" hidden></article>
+<article><div class="row heading"><strong>批次对照</strong><small id="legend">统计当前批次已完赛的对局，含并列冠军</small></div>
+<div class="scroll"><table><thead><tr><th>规则</th><th>完赛</th><th>平均轮内峰值</th><th>平均轮末峰值</th><th>轮末超 50</th><th>发生限距</th><th>冲线胜差均值</th><th>并列首名</th><th>陪跑夺冠</th></tr></thead><tbody id="stats"></tbody></table></div>
+<div id="takeaway"></div></article></div>
+<footer>只读观察席　·　操作回放仅改变本页，不影响测试。页面自动更新。</footer></main></body></html>

@@ -219,10 +219,15 @@ class GameSession:
                   "director_used": False, "rankings": []}
         self._round_checkpoint = None
         meeting = self.s["meeting"]
-        self._log(f"{meeting['course_name']} · {meeting['race_name']}。{horse_label(horses['p0'])}与 {npc_count} 匹通用陪跑马同场。种子 {seed}。")
+        opponents = self._prepare_field(payload)
+        self._log(f"{meeting['course_name']} · {meeting['race_name']}。{horse_label(horses['p0'])}与 {opponents}同场。种子 {seed}。")
         if len(horses) > 12:
             self._log("超过十二匹时分两排出闸，后排落后一马身；起跑位置随机分配。")
         self._deal_training()
+
+    def _prepare_field(self, payload):
+        """Alternate tables may seat card players before the first event is dealt."""
+        return f"{len(self.s['horses']) - 1} 匹通用陪跑马"
 
     def _make_voucher(self, pid, event, choice, skill_id=None):
         try:
@@ -239,8 +244,11 @@ class GameSession:
         option.update(id=f"{pid}:{event['id']}", event_id=event["id"], event_name=event["name"], used=False)
         self.s["horses"][pid]["vouchers"].append(option)
 
-    def _deal_training(self):
+    def _npc_train(self, event, horse):
         from .ai import choose_training
+        return choose_training(event, horse, self.rng)
+
+    def _deal_training(self):
         self.s["training_events"] = {}
         for pid, horse in self.s["horses"].items():
             if horse.get("pacer"):
@@ -248,7 +256,7 @@ class GameSession:
             event = self.s["event_deck"].pop(0)
             self.s["training_events"][pid] = event
             if not horse["human"]:
-                choice, skill = choose_training(event, horse, self.rng)
+                choice, skill = self._npc_train(event, horse)
                 self._make_voucher(pid, event, choice, skill)
 
     def _train(self, payload):
@@ -374,6 +382,7 @@ class GameSession:
             self.s["last_result"] = result
             self.s["human_moves"].append(result["actual"]["net"])
         self.s["turn_index"] += 1
+        return result
 
     def _voucher(self, pid, voucher_id, target_uid=None):
         horse = self.s["horses"][pid]
@@ -420,8 +429,9 @@ class GameSession:
         voucher["used"] = True
         self._log(f"{horse_label(horse)}亮出「{voucher['event_name']}」凭证：{voucher['label']}")
 
-    def _redeem_unique(self):
-        pid = self.s["human_id"]
+    def _redeem_unique(self, pid=None):
+        if pid is None:
+            pid = self.s["human_id"]
         horse = self.s["horses"].get(pid)
         if (self.s["phase"] != "plan" or not horse or horse["acted"]
                 or self.s["order"][self.s["turn_index"]] != pid):
@@ -463,8 +473,23 @@ class GameSession:
             if use:
                 self._voucher(pid, voucher["id"], target)
 
+    def _npc_cover(self, pid):
+        from .ai import choose_cover
+        return choose_cover(self.s["horses"], pid, self.s["round"], self._track(), self.s["npc_mode"])
+
+    def _npc_play(self, pid, average):
+        from .ai import choose_plan
+        self._npc_vouchers(pid)
+        plan = choose_plan(self.s["horses"], pid, self._context(pid), self.s["npc_mode"],
+                           human_id="p0", human_average=average)
+        self._resolve(pid, plan)
+        self._npc_vouchers(pid, cleanup=True)
+
+    def _npc_discard(self, horse):
+        from .ai import choose_discards
+        return choose_discards(horse, self.s["round"])
+
     def _advance(self):
-        from .ai import choose_cover, choose_discards, choose_plan
         from .pacer import resolve_pacer
         for _ in range(4 * len(self.s["horses"]) + 8):
             phase = self.s["phase"]
@@ -478,8 +503,7 @@ class GameSession:
                 if self.s["horses"][pid].get("pacer"):
                     self.s["cover_index"] += 1
                     continue
-                cards = choose_cover(self.s["horses"], pid, self.s["round"], self._track(), self.s["npc_mode"])
-                self._cover(pid, cards)
+                self._cover(pid, self._npc_cover(pid))
             elif phase == "plan":
                 if self.s["turn_index"] == len(self.s["order"]):
                     result = apply_field(self.s["horses"], self._track(), self.rng)
@@ -511,16 +535,12 @@ class GameSession:
                         self._log(line)
                     self.s["turn_index"] += 1
                     continue
-                self._npc_vouchers(pid)
-                plan = choose_plan(self.s["horses"], pid, self._context(pid), self.s["npc_mode"],
-                                   human_id="p0", human_average=average)
-                self._resolve(pid, plan)
-                self._npc_vouchers(pid, cleanup=True)
+                self._npc_play(pid, average)
             elif phase == "discard":
                 if not self.s["npc_discarded"]:
                     for horse in self.s["horses"].values():
                         if not horse["human"] and not horse.get("pacer"):
-                            ids = set(choose_discards(horse, self.s["round"]))
+                            ids = set(self._npc_discard(horse))
                             tossed = [card for card in horse["hand"] if card["uid"] in ids]
                             horse["hand"] = [card for card in horse["hand"] if card["uid"] not in ids]
                             horse["discard"].extend(tossed)

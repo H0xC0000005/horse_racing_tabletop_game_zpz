@@ -122,6 +122,19 @@ main { display: grid; gap: 12px; }
   gap: 8px;
 }
 #role-description, #starting-field-note { margin-top: .45rem; font-size: .89rem; }
+.trial-settings {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .6rem 1rem;
+  padding: .55rem .7rem;
+  background: var(--soft);
+  border-radius: 6px;
+}
+.trial-settings p { flex: 1 1 20rem; font-size: .9rem; }
+#trial-current { margin: 0; font-size: .9rem; color: var(--accent); }
+.rivals-form { grid-template-columns: minmax(180px, 1.4fr) minmax(145px, .9fr) minmax(100px, .9fr) auto; }
 
 .race-meeting { margin-bottom: .45rem; padding-bottom: .55rem; border-bottom: 1px solid var(--edge); }
 .meeting-details, #meeting-note, #setup-meeting { font-size: .89rem; font-weight: 400; }
@@ -158,6 +171,12 @@ main { display: grid; gap: 12px; }
 .horse-detail .active-label { font-weight: 600; color: var(--accent); }
 .npc-roster, .npc-grid { min-width: 0; }
 .npc-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+#rival-roster h3 { margin-bottom: .2rem; font-size: .85rem; }
+.rival-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 5px; margin-bottom: .35rem; }
+.rival-seat { padding: .35rem .5rem; border: 1px solid var(--edge); border-radius: 5px; background: #f5f9f7; font-size: .82rem; }
+.rival-identity { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; }
+.rival-seat p, .rival-seat details { margin: .15rem 0 0; overflow-wrap: anywhere; }
+.rival-seat summary { color: var(--accent); font-weight: 500; }
 .horse-compact {
   display: flex;
   align-items: center;

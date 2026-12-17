@@ -185,6 +185,7 @@ class Recorder:
     def __init__(self, root_path=None, balance_version=None):
         self.root_path = Path(root_path) if root_path is not None else LOG_DIR
         self.balance_version = balance_version
+        self.role_catalog = None  # Optional lookup for alternate decks at the start of a game.
         self._path = None
         self._events = 0
         self._lock = RLock()
@@ -205,7 +206,8 @@ class Recorder:
             "event": "start", "seq": 1, "time": _utc_time(), **metadata,
             "previous_file": self._path.name if self._path else None,
             "snapshot": snapshot,
-            "rules": {"cards": CARDS, "roles": ROLES, "track": TRACK, "training_events": EVENTS,
+            "rules": {"cards": CARDS, "roles": self.role_catalog() if self.role_catalog else ROLES,
+                      "track": TRACK, "training_events": EVENTS,
                       "overflow": {"hit_faces": [4, 5, 6], "damage_per_hit": OVERFLOW_DAMAGE,
                                    "lane_action_cost": LANE_DAMAGE_COST, "order": "reverse_route",
                                    "carry_remainder": True},

@@ -10,6 +10,9 @@ const cardUid = (card) => card?.uid;
 const cardKind = (card) => card?.kind ?? card?.type ?? "";
 const asText = (value) => typeof value === "string" ? value : value?.message || value?.label || String(value ?? "");
 const horseName = (horse) => horse?.name || horse?.role_name || horseId(horse) || "赛马";
+const isRival = (horse) => state?.rivals && !horse.pacer && horseId(horse) !== humanId();
+const runnerLabel = (horse) => state?.rivals && horseId(horse) !== humanId() ? horseNumber(horse) + " 号 · " + horseName(horse) : horseName(horse);
+const tableName = () => state?.rivals ? "牌手对战" : state?.role_trial ? "角色手测" : "单人试玩";
 const horseTactic = (horse) => horse.pacer ? state?.pacer_tactics?.[horse.style] : undefined;
 const cardName = (card) => card?.name || cardId(card) || "卡牌";
 const myHorse = () => list(state?.horses).find((horse) => horseId(horse) === humanId());
@@ -535,8 +538,8 @@ function draw() {
   const meeting = { ...defaultMeeting, ...state?.meeting };
   const facts = [meeting.surface + " " + meeting.distance_m + " 米", meeting.direction_label, meeting.season, meeting.weather, meeting.going].filter(Boolean).join(" · ");
   byId("course-name").textContent = meeting.course_name;
-  document.title = meeting.course_name + " · 单人试玩";
-  byId("setup-meeting").textContent = meeting.race_name + " · " + facts;
+  document.title = meeting.course_name + " · " + tableName();
+  byId("setup-meeting").textContent = state?.role_trial ? facts : meeting.race_name + " · " + facts;
   byId("meeting-name").textContent = meeting.race_name;
   byId("meeting-details").textContent = " · " + facts;
   const note = byId("meeting-note");
@@ -577,6 +580,71 @@ function drawStage() {
   byId("phase-heading").textContent = label ? progress + label : "正在读取比赛";
   byId("phase-guide").textContent = guides[phase] || "";
   configureHelpTrigger(byId("phase-hint"), phaseHelpTopics[phase]);
+  if (state?.role_trial) {
+    const horse = myHorse();
+    const variant = trialVariant(state.role_trial.mode);
+    const details = byId("trial-current") || make("details");
+    details.hidden = !horse;
+    if (horse) {
+      details.id = "trial-current";
+      details.replaceChildren(make("summary", variant.name + " · " + horseName(horse) + "的专属牌"),
+        make("p", variant.roles[horse.role]), make("p", variant.description, "muted"));
+      byId("phase-guide").after(details);
+    }
+  }
+}
+
+function trialVariant(id) {
+  return state.role_trial.variants.find((item) => item.id === id);
+}
+
+function repeatTrial() {
+  setupVisible = true;
+  updateSetup();
+  setSelectValue("role-choice", myHorse().role);
+  if (state.rivals) setSelectValue("rival-count", state.rivals.count);
+  else setSelectValue("npc-count", state.npc_count);
+  setSelectValue("seed", state.seed);
+  drawRoleDescription();
+  updateFieldCount();
+  byId("trial-variant").focus();
+  notice("已填入本局角色、人数和种子。选好对照规则再开始，赛前选择仍由你决定。", true);
+}
+
+function updateTrialSetup() {
+  const { mode, variants } = state.role_trial;
+  if (!byId("trial-variant")) {
+    const row = make("div", undefined, "trial-settings");
+    const select = selector(variants.map(({ id, name }) => ({ value: id, label: name })),
+      mode, "角色规则", drawRoleDescription);
+    select.id = "trial-variant";
+    const note = make("p", "", "muted");
+    note.id = "trial-description";
+    const repeat = button("沿用本局种子", repeatTrial);
+    repeat.id = "trial-repeat";
+    row.append(field("角色规则", select), note, repeat);
+    byId("setup-form").prepend(row);
+  }
+  if (!setupVisible) setSelectValue("trial-variant", mode);
+  byId("trial-repeat").hidden = !myHorse();
+}
+
+function setupRivals() {
+  if (!byId("rival-count")) {
+    for (const id of ["initial-npc-mode", "npc-count", "practice-npc-mode"]) {
+      const control = byId(id);
+      control.closest("label").hidden = true;
+      gameControl(control, true);
+    }
+    byId("pacer-mode-note").hidden = true;
+    byId("setup-form").classList.add("rivals-form");
+    const choices = [3, 4, 5].map((value) => ({ value, label: value + " 名（" + (value + 1) + " 人桌）" }));
+    const select = selector(choices, state.rivals.count, "策略牌手", updateFieldCount);
+    select.id = "rival-count";
+    select.setAttribute("aria-describedby", "starting-field-note");
+    byId("role-choice").closest("label").after(field("策略牌手", select));
+  }
+  if (!setupVisible) setSelectValue("rival-count", state.rivals.count);
 }
 
 function updateSetup() {
@@ -591,6 +659,11 @@ function updateSetup() {
   });
   select.replaceChildren(...options);
   if (options.some((item) => item.value === oldRole)) select.value = oldRole;
+  if (state?.role_trial) {
+    updateTrialSetup();
+    if (!oldRole || (!setupVisible && myHorse())) select.value = myHorse()?.role || "side";
+  }
+  if (state?.rivals) setupRivals();
   if (state?.npc_mode) setSelectValue("initial-npc-mode", state.npc_mode);
   const count = byId("npc-count");
   count.max = String(state?.max_npc_count ?? 12);
@@ -603,6 +676,15 @@ function updateSetup() {
 }
 
 function updateFieldCount() {
+  if (state?.rivals) {
+    const total = state.rivals.total;
+    const requested = Number(byId("rival-count").value);
+    const table = (count) => "你 ＋ " + count + " 名策略牌手 ＋ " + (total - count - 1) + " 匹陪跑，共 " + total + " 匹";
+    byId("starting-field-note").textContent = table(requested) + "。策略牌手各自用牌，陪跑也参与排名。";
+    byId("race-subheading").textContent = tableName() + " · " + table(myHorse() ? state.rivals.count : requested);
+    updateSetupAvailability();
+    return;
+  }
   const count = byId("npc-count");
   const requested = count.valueAsNumber;
   const valid = Number.isInteger(requested) && requested >= 1 && requested <= Number(count.max);
@@ -610,7 +692,7 @@ function updateFieldCount() {
   byId("starting-field-note").textContent = valid ? "本场共 " + (requested + 1) + " 匹马。" + hint : hint;
   const racing = list(state?.horses);
   const npcCount = racing.length ? racing.filter((horse) => horseId(horse) !== humanId()).length : valid ? requested : state?.default_npc_count ?? 11;
-  byId("race-subheading").textContent = "单人试玩 · 你指挥 1 匹，电脑指挥 " + npcCount + " 匹";
+  byId("race-subheading").textContent = tableName() + " · 你指挥 1 匹，电脑指挥 " + npcCount + " 匹";
   updateSetupAvailability();
 }
 
@@ -621,7 +703,9 @@ function updateSetupAvailability() {
 function drawRoleDescription() {
   const role = list(state?.roles).find((item) => String(item.id) === byId("role-choice").value);
   const unique = role?.unique && skillInfo(role.unique);
-  const details = [role?.description];
+  const variant = state?.role_trial && trialVariant(byId("trial-variant").value);
+  if (variant) byId("trial-description").textContent = variant.description;
+  const details = [variant ? variant.roles[role.id] : role?.description];
   if (unique) details.push("固有凭证 · " + cardName(unique) + "。兑换后随机洗入抽牌堆。");
   byId("role-description").textContent = details.filter(Boolean).join(" ");
 }
@@ -744,6 +828,7 @@ function drawTacticLegend() {
   const legend = byId("tactic-legend");
   legend.hidden = !list(state.horses).some(horseTactic);
   if (legend.hidden) return;
+  if (state.rivals) legend.firstElementChild.textContent = "彩色为牌手 · 灰色为陪跑";
   const items = [];
   for (const style of Object.keys(tacticShapes)) {
     const tactic = state.pacer_tactics[style];
@@ -870,9 +955,9 @@ function drawBoard() {
     const badge = horseBadge(horse, index);
     const token = svg("g", { "data-horse-id": horseId(horse) });
     const tactic = horseTactic(horse);
-    const style = tactic?.label ? "战术 " + tactic.label : horse.pacer ? "通用陪跑" : "";
+    const style = isRival(horse) ? "策略牌手 · " + rivalStyle(horse) : tactic?.label ? "战术 " + tactic.label : horse.pacer ? "通用陪跑" : "";
     const location = "第 " + horse.lane + " 道，马鼻第 " + horse.x + " 格";
-    token.append(svg("title", {}, [horseName(horse), style, location, tactic?.description].filter(Boolean).join(" · ")));
+    token.append(svg("title", {}, [runnerLabel(horse), style, location, tactic?.description].filter(Boolean).join(" · ")));
     token.append(svg("polygon", {
       points,
       fill: colour,
@@ -913,6 +998,7 @@ function horseBadge(horse, index) {
 }
 
 function colourFor(horse, index) {
+  if (state?.rivals && horse.pacer) return "#637482";
   return colours[horseNumber(horse, index) % colours.length];
 }
 
@@ -990,7 +1076,9 @@ function horseDetail(horse, index) {
   const tile = make("article", undefined, "horse-detail");
   tile.style.setProperty("--horse-color", colourFor(horse, index));
   const id = horseId(horse);
-  const label = id === humanId() ? "本人" : "电脑 " + horseNumber(horse, index);
+  const label = id === humanId() ? "本人" : state.rivals
+    ? horseNumber(horse, index) + " 号 · " + (horse.pacer ? "陪跑" : rivalStyle(horse))
+    : "电脑 " + horseNumber(horse, index);
   const active = id === activeHorseId() ? (state.phase === "cleanup" ? " · 正在整理" : " · 正在行动") : "";
   const tolerance = list(horse.tolerance).map((entry) => {
     const capacity = entry.capacity ?? entry.cap ?? entry.slots;
@@ -1015,7 +1103,7 @@ function horseDetail(horse, index) {
     tile.append(id === humanId() ? withHelp(resourceLabel, "endurance") : resourceLabel);
   }
   const details = [
-    !horse.pacer && horse.covered_count !== undefined ? "已盖 " + horse.covered_count + " 张" : "",
+    isRival(horse) ? rivalCover(horse) : !horse.pacer && horse.covered_count !== undefined ? "已盖 " + horse.covered_count + " 张" : "",
     state.round >= 1 && state.round <= 3 && number(horse.opening_shift_remaining) > 0
       ? "起跑并道余 " + horse.opening_shift_remaining + " 道" : "",
     ...(!horse.pacer ? tolerance : []),
@@ -1025,9 +1113,55 @@ function horseDetail(horse, index) {
   return tile;
 }
 
+function rivalStyle(horse) {
+  return [horse.style, horse.brain].filter(Boolean).join(" · ");
+}
+
+function rivalCover(horse) {
+  if (!state.round) return "";
+  const order = list(state.order);
+  if (state.phase === "cover" && order.indexOf(horseId(horse)) > order.indexOf(humanId())) return "待盖牌";
+  if (horse.last_play?.round === state.round) {
+    return Number.isInteger(horse.last_play.covered) ? "盖 " + horse.last_play.covered + " 张" : "";
+  }
+  return "已盖 " + number(horse.covered_count) + " 张 · 待结算";
+}
+
+function rivalRoster() {
+  const group = make("section");
+  group.id = "rival-roster";
+  group.append(make("h3", "策略牌手"));
+  const grid = make("div", undefined, "rival-grid");
+  for (const horse of state.horses.filter(isRival)) {
+    const tile = make("article", undefined, "rival-seat");
+    tile.dataset.rivalId = horseId(horse);
+    tile.style.setProperty("--horse-color", colourFor(horse));
+    const heading = make("div", undefined, "rival-identity");
+    heading.append(make("span", horseBadge(horse), "horse-badge"), make("strong", horseName(horse)),
+      make("span", rivalStyle(horse), "horse-compact-tactic"));
+    const { stamina, guts } = remainingResources(horse);
+    const reserve = list(horse.tolerance).reduce((sum, item) => sum + Math.max(0, number(item.capacity) - number(item.used)), 0);
+    tile.append(heading, make("p", horse.lane + " 道 · " + horse.x + " 格 · 耐 " + stamina +
+      (reserve ? " ＋临耐 " + reserve : "") + " · 根 " + guts, "muted"));
+    const play = horse.last_play;
+    const cover = rivalCover(horse);
+    if (play && play.round === state.round) {
+      const cards = list(play.cards);
+      tile.append(make("p", (cover ? cover + " · " : "") + (cards.length ? "已出 " + cards.join("、") : "本轮未执行卡牌")));
+      const log = make("details");
+      const summary = ["行动骰 " + play.dice, play.root ? "用根 " + play.root : "", play.save ? "省耐" : "", "净进 " + play.net + " 格"];
+      log.append(make("summary", summary.filter(Boolean).join(" · ")), make("p", play.note, "muted"));
+      tile.append(log);
+    } else if (cover) tile.append(make("p", cover));
+    grid.append(tile);
+  }
+  group.append(grid, make("h3", "陪跑马"));
+  return group;
+}
+
 function drawHorseRoster() {
   const out = byId("horse-summary");
-  const expanded = out.querySelector("details")?.open;
+  const expanded = out.querySelector(".npc-details")?.open;
   const featured = make("div", undefined, "featured-horses");
   const roster = make("div", undefined, "npc-roster");
   const grid = make("div", undefined, "npc-grid");
@@ -1041,6 +1175,8 @@ function drawHorseRoster() {
     const id = horseId(horse);
     if (id === humanId() || id === activeHorseId()) featured.append(horseDetail(horse, index));
     if (id === humanId()) continue;
+    detailsGrid.append(horseDetail(horse, index));
+    if (isRival(horse)) continue;
     const active = id === activeHorseId();
     const item = make("div", undefined, active ? "horse-compact is-active" : "horse-compact");
     item.setAttribute("role", "listitem");
@@ -1069,8 +1205,8 @@ function drawHorseRoster() {
     }
     item.append(make("span", stat, "horse-compact-stat"));
     grid.append(item);
-    detailsGrid.append(horseDetail(horse, index));
   }
+  if (state.rivals) roster.append(rivalRoster());
   roster.append(grid, details);
   out.replaceChildren(featured, roster);
 }
@@ -1366,7 +1502,29 @@ function cardPicker(card, onToggle) {
     recovery.dataset.recoverUid = cardUid(card);
     elem.append(recovery);
   }
+  if (state.role_trial && state.phase === "plan" && ["CC", "DC", "EC"].includes(cardId(card))) {
+    const note = make("span", "", "card-recovery");
+    note.dataset.trialUid = cardUid(card);
+    elem.append(note);
+  }
   return elem;
+}
+
+function trialCardValue(card, selected) {
+  if (cardId(card) === "EC") return draft.root > 0 ? 2 : 0;
+  if (cardId(card) === "CC") return 2;
+  const otherSpeeds = selected.filter((c) => cardKind(c) === "speed" && cardUid(c) !== cardUid(card));
+  return Math.max(0, 2 - otherSpeeds.length);
+}
+
+function trialBonuses() {
+  const selected = selectedCards();
+  const bonuses = [];
+  for (const [ids, label] of [[["CC", "DC"], "调息步提供回复"], [["EC"], "后劲步追加前进"]]) {
+    const matching = selected.filter((card) => ids.includes(cardId(card)));
+    if (matching.length) bonuses.push([label, matching.reduce((n, card) => n + trialCardValue(card, selected), 0)]);
+  }
+  return bonuses;
 }
 
 function drawRecoveryValues() {
@@ -1382,6 +1540,14 @@ function drawRecoveryValues() {
     const recovery = resolved ?? Math.max(0, number(card.heal) - otherCards * number(card.heal_other_card_decay));
     const label = isSelected ? "本轮可回 " : "若选此牌可回 ";
     line.textContent = label + recovery + " 点";
+  }
+  if (state?.role_trial) {
+    for (const line of document.querySelectorAll("[data-trial-uid]")) {
+      const card = cards.get(line.dataset.trialUid);
+      const bonus = trialCardValue(card, selectedCards());
+      const label = selected.has(cardUid(card)) ? "本轮" : "若选此牌";
+      line.textContent = label + (cardId(card) === "EC" ? "额外加速 " + bonus + " 格" : "提供回复 " + bonus + " 点");
+    }
   }
 }
 
@@ -1509,6 +1675,7 @@ function defaultLaneDirection(lane) {
 function prepareLaneMoves(selected, cards) {
   let lane = number(myHorse()?.lane, 1);
   const starts = new Map();
+  const sidestepLanes = {};
   for (const uid of cards.keys()) {
     if (!draft.moves.has(uid)) draft.moves.set(uid, { direction: inwardDirection(), steps: null, when: "before" });
     if (!draft.moveOrder.includes(uid)) draft.moveOrder.push(uid);
@@ -1523,6 +1690,13 @@ function prepareLaneMoves(selected, cards) {
       move.steps = move.steps === null ? maximum : Math.min(move.steps, maximum);
       lane += move.direction * move.steps;
     }
+    if (when === "before") {
+      sidestepLanes.before = lane;
+      if (draft.sidestep?.when === "before") {
+        if (laneSpace(lane, draft.sidestep.direction)) lane += draft.sidestep.direction;
+        else draft.sidestep = null;
+      }
+    }
   }
   for (const card of selected.filter((entry) => cardId(entry) === "Y16")) {
     const uid = cardUid(card);
@@ -1531,7 +1705,37 @@ function prepareLaneMoves(selected, cards) {
     if (!target.direction || !laneSpace(lane, target.direction)) target.direction = defaultLaneDirection(lane);
     lane += target.direction;
   }
-  return starts;
+  // 同一时点先走普通换线。末置穿花步还排在技能换道之后、起跑并道之前。
+  sidestepLanes.after = lane - (draft.sidestep?.when === "before" ? draft.sidestep.direction : 0);
+  return { starts, sidestepLanes };
+}
+
+function sidestepField(lanes, blocked) {
+  const options = [{ value: "", label: "不换道，只取速度" }];
+  for (const when of ["before", "after"]) {
+    for (const item of laneDirectionOptions(lanes[when])) {
+      options.push({
+        value: when + "/" + item.value,
+        label: (when === "before" ? "前进前" : "前进后") + " · " + item.label + " 1 道",
+        disabled: item.disabled || blocked,
+      });
+    }
+  }
+  const value = draft.sidestep ? draft.sidestep.when + "/" + draft.sidestep.direction : "";
+  if (!options.some((item) => item.value === value && !item.disabled)) draft.sidestep = null;
+  const select = selector(options, draft.sidestep ? value : "", "穿花步换道", (choice) => {
+    const [when, direction] = choice.split("/");
+    draft.sidestep = when ? { when, direction: Number(direction) } : null;
+    if (draft.sidestep) draft.save = false;
+    drawPlanFields();
+    schedulePreview();
+  });
+  select.id = "trial-sidestep";
+  const box = make("div");
+  box.append(field("穿花步 · 每轮至多一次", select), make("p", blocked
+    ? "直路放步要求本轮不换道。"
+    : "同一时点先走普通换线，再走穿花步。换道会取消省耐跟跑，仍受占位和妨害影响。", "muted"));
+  return box;
 }
 
 function drawPlanFields() {
@@ -1541,7 +1745,10 @@ function drawPlanFields() {
   const laneCards = selected.filter((card) => cardKind(card) === "lane");
   const current = new Map(laneCards.map((card) => [cardUid(card), card]));
   draft.moveOrder = draft.moveOrder.filter((uid) => current.has(uid));
-  const starts = prepareLaneMoves(selected, current);
+  const canStep = state.role_trial && selected.some((card) => cardId(card) === "SC");
+  const blocked = canStep && selected.some((card) => cardId(card) === "Y21");
+  if (!canStep || blocked) draft.sidestep = null;
+  const { starts, sidestepLanes } = prepareLaneMoves(selected, current);
   out.replaceChildren();
   if (laneCards.length) {
     const lanes = make("div");
@@ -1581,6 +1788,7 @@ function drawPlanFields() {
     }
     out.append(lanes);
   }
+  if (canStep) out.append(sidestepField(sidestepLanes, blocked));
   const root = make("div");
   root.id = "root-fields";
   const opening = make("div");
@@ -1800,7 +2008,7 @@ function drawSkillTarget(card, selected, startLane) {
     if (!canTrim) row.append(make("p", "只执行一张牌面至少 4 格的普通速度牌时可选择调步。", "muted"));
   } else {
     const ownStart = state.round_snapshot?.[humanId()];
-    const options = redSkillTargets(id).map((horse) => ({ value: horseId(horse), label: horseName(horse) }));
+    const options = redSkillTargets(id).map((horse) => ({ value: horseId(horse), label: runnerLabel(horse) }));
     const label = cardName(card) + "的对象";
     const prompt = id === "R03" ? "选择轮初能向你借势的未行动后马" : "选择轮初四格内同道或邻道的未行动马";
     row.append(field(label, selector([{ value: "", label: prompt }, ...options], value.horse, label, (choice) => update("horse", choice))));
@@ -1833,6 +2041,7 @@ function makePlan() {
   }
   return {
     execute: picked,
+    ...(draft.sidestep ? { sidestep: draft.sidestep } : {}),
     moves: draft.moveOrder.filter((uid) => draft.picks.has(uid)).map((uid) => ({ uid, ...draft.moves.get(uid) })),
     root_mode: draft.rootMode,
     root_source: draft.rootMode === "follow" && draft.root > 0 ? draft.rootSource || null : null,
@@ -1931,6 +2140,7 @@ function drawPreview() {
     ["省耐减牌面额外骰", draft.save ? preview.save_card_dice : null],
     ["总行动骰", preview.dice],
     ["普通速度", preview.ordinary_speed],
+    ...(state.role_trial ? trialBonuses() : []),
     ["并道扣费前的前进上限", openingCost ? preview.forward_before_opening_cost : null],
     ["并道扣除前进", openingCost || null],
     [openingCost ? "扣费后计划前进" : "合并前进", preview.forward],
@@ -2061,7 +2271,8 @@ function drawFinish(out) {
   for (const [index, horse] of horses.entries()) {
     if (index === 0 || number(horse.x) !== number(horses[index - 1].x)) rank = index + 1;
     const tied = horses.filter((entry) => number(entry.x) === number(horse.x)).length > 1;
-    ranking.append(make("li", "第 " + rank + " 名" + (tied ? "（并列）" : "") + " · " + horseName(horse) + (horseId(horse) === humanId() ? "（你）" : "")));
+    const type = horseId(horse) === humanId() ? "（你）" : state.rivals ? (horse.pacer ? "（陪跑）" : "（" + rivalStyle(horse) + "）") : "";
+    ranking.append(make("li", "第 " + rank + " 名" + (tied ? "（并列）" : "") + " · " + runnerLabel(horse) + type));
   }
   out.append(ranking);
   const actions = make("div", undefined, "form-actions");
@@ -2070,6 +2281,7 @@ function drawFinish(out) {
     updateSetup();
     byId("setup-panel").scrollIntoView({ block: "nearest" });
   }, "primary"));
+  if (state.role_trial) actions.append(button("沿用本局种子做对照", repeatTrial));
   out.append(actions);
 }
 
@@ -2087,7 +2299,10 @@ byId("seed").addEventListener("input", updateSetupAvailability);
 byId("setup-form").addEventListener("submit", (event) => {
   event.preventDefault();
   if (inFlight || !byId("setup-form").checkValidity()) return;
-  const fields = { role: byId("role-choice").value, npc_mode: byId("initial-npc-mode").value, npc_count: byId("npc-count").valueAsNumber };
+  const fields = state.rivals
+    ? { role: byId("role-choice").value, rival_count: Number(byId("rival-count").value) }
+    : { role: byId("role-choice").value, npc_mode: byId("initial-npc-mode").value, npc_count: byId("npc-count").valueAsNumber };
+  if (state.role_trial) fields.variant = byId("trial-variant").value;
   if (byId("seed").value !== "") fields.seed = Number(byId("seed").value);
   dispatch("new_game", fields);
 });
